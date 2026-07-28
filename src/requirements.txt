@@ -1,0 +1,20 @@
+# 从 exe 还原的依赖清单（Python 3.11 打包环境）
+# 版本号：能从打包内 *.dist-info 确定的已锁定，其余按兼容版本填写，可按需调整。
+
+# 图形界面
+PySide6
+
+# 浏览器自动化（首次使用需执行: playwright install chromium）
+playwright
+
+# HTTP 客户端
+requests
+httpx
+
+# 加密相关
+pycryptodome==3.23.0
+jwcrypto
+
+# 系统/证书
+psutil
+certifi==2026.2.25
