@@ -1,4 +1,4 @@
-"""号池测试工具界面样式表。"""
+"""Cursor 号池助手界面样式表。"""
 
 APP_STYLESHEET = """
 * {
@@ -668,6 +668,212 @@ QPushButton#AccountStatsChip:disabled {
     background: #f8fafc;
     border-color: #e2e8f0;
     color: #94a3b8;
+}
+
+QWidget#AccountStatsChip:hover {
+    background: #eff6ff;
+    border: 1px solid #93c5fd;
+}
+
+QFrame#StatsChartPanel {
+    background: #ffffff;
+    border: 1px solid #dbe3ee;
+    border-radius: 10px;
+}
+
+QLabel#StatsChartCaption {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QDialog#SwitchDoneDialog {
+    background: #ffffff;
+}
+
+QLabel#SwitchDoneTitle {
+    color: #111827;
+    font-size: 18px;
+    font-weight: 850;
+}
+
+QLabel#SwitchDoneSubtitle {
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QFrame#SwitchDoneEmailCard {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#SwitchDoneEmailLabel {
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QLabel#SwitchDoneEmailValue {
+    color: #0f172a;
+    font-size: 14px;
+    font-weight: 800;
+}
+
+QLabel#SwitchDoneNote {
+    color: #b45309;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QDialog#SwitchConfirmDialog {
+    background: #ffffff;
+}
+
+QLabel#SwitchConfirmTitle {
+    color: #111827;
+    font-size: 18px;
+    font-weight: 850;
+}
+
+QLabel#SwitchConfirmDesc {
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QFrame#SwitchConfirmModeCard {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#SwitchConfirmModeKey {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QLabel#SwitchConfirmModeValueFull {
+    color: #9a3412;
+    background: #ffedd5;
+    border: 1px solid #fdba74;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QLabel#SwitchConfirmModeValueSeamless {
+    color: #166534;
+    background: #dcfce7;
+    border: 1px solid #86efac;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QFrame#SwitchConfirmTipsPanel {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#SwitchConfirmBullet {
+    color: #94a3b8;
+    font-size: 14px;
+    font-weight: 800;
+}
+
+QLabel#SwitchConfirmTip {
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#SwitchConfirmNote {
+    color: #b45309;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QPushButton#SwitchConfirmCancelBtn {
+    background: #ffffff;
+    color: #475569;
+    border: 1px solid #cfd8e3;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 750;
+    padding: 0 14px;
+}
+
+QPushButton#SwitchConfirmCancelBtn:hover {
+    background: #f8fafc;
+    border-color: #aab7c8;
+}
+
+QDialog#AppDialog {
+    background: #ffffff;
+}
+
+QLabel#AppDialogTitle {
+    color: #111827;
+    font-size: 18px;
+    font-weight: 850;
+}
+
+QLabel#AppDialogMessage {
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QFrame#AppDialogTipsPanel {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#AppDialogBullet {
+    color: #94a3b8;
+    font-size: 14px;
+    font-weight: 800;
+}
+
+QLabel#AppDialogTip {
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#AppDialogNote {
+    color: #b45309;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QLabel#AppDialogNoteError {
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 700;
 }
 
 QLabel#DetailTitle {

@@ -28,7 +28,7 @@ exit /b 1
 
 :run
 echo Using: !PY!
-echo Starting pool tester - errors will show below...
+echo Starting Cursor pool assistant - errors will show below...
 echo.
 !PY! "%~dp0run.py"
 echo.

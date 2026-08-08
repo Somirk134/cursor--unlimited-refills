@@ -11,7 +11,7 @@ shell.CurrentDirectory = root
 
 pythonw = FindPythonw()
 If pythonw = "" Then
-    MsgBox "Python not found." & vbCrLf & vbCrLf & "Install Python 3, or double-click run.pyw / debug-start.bat", vbCritical, "Pool Tester"
+    MsgBox "Python not found." & vbCrLf & vbCrLf & "Install Python 3, or double-click run.pyw / debug-start.bat", vbCritical, "Cursor 号池助手"
     WScript.Quit 1
 End If
 

@@ -19,6 +19,30 @@ _RELAY_MARKERS = [b'/*wxPure*/', b'/*wxTab*/', b'/*wxAnthropicPatch*/']
 _EXTHOST_FP_MARKER = b'/*wxEhS*/'
 _EXTHOST_FP_START = '/*wxEhS*/'
 _EXTHOST_FP_END = '/*wxEhE*/'
+
+
+def _file_contains_markers(path: str, markers: tuple[bytes, ...]) -> bool:
+    """在大文件中查找标记；优先 mmap，避免整文件读入内存阻塞太久。"""
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        import mmap
+
+        with open(path, 'rb') as f:
+            size = os.fstat(f.fileno()).st_size
+            if size <= 0:
+                return False
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                return all(mm.find(m) >= 0 for m in markers)
+    except Exception:
+        try:
+            with open(path, 'rb') as f:
+                raw = f.read()
+            return all(m in raw for m in markers)
+        except Exception:
+            return False
+
+
 def _build_exthost_fingerprint_hook() -> str:
     """ExtHost 网络层 hook：\n\n    对发往 Cursor API 的每个请求（http2/https/http/fetch）做两件事：\n      1. 读 wx_token.txt（500ms 缓存），强制写 `authorization: Bearer <token>`\n         —— 治本\"换号后仍 limit\"：不论 Cursor 内存里缓存哪个 token，出网即用\n         wx_token.txt 里的最新账号 token。文件不存在/为空时不覆盖（用 Cursor 自身）。\n      2. 读 wx_eh_map.json，把 header/body 里的旧 machineId/macMachineId 替换成新值。\n    """
     try:
@@ -76,34 +100,27 @@ def _cursor_install_root() -> str | None:
     from core.cursor_process import _cursor_install_root as _detect
     return _detect()
 def _find_workbench_js() -> str | None:
-    """定位 workbench.desktop.main.js 的完整路径。\n\n    先走严格检测（标准安装路径 / 用户手动指定）；若失败，则回退到与顶部\n    安装状态同一套的广搜（注册表 / 进程 / 扫盘，见 cursor_patch.find_install）。\n    这样可避免「上面已检测到 Cursor、点注入却提示未找到」的口径不一致。\n    """
+    """定位 workbench.desktop.main.js。
+
+    只使用用户手动配置路径或平台标准安装路径，不做注册表/进程/扫盘搜索。
+    """
     try:
         res_root = _cursor_install_root()
         if res_root:
             candidate = os.path.join(res_root, _WORKBENCH_REL)
             if os.path.isfile(candidate):
                 return candidate
-        from core import cursor_patch
-        install = cursor_patch.find_install()
-        if install and install.base_dir:
-            candidate = os.path.join(install.base_dir, 'out', 'vs', 'workbench', 'workbench.desktop.main.js')
-            if os.path.isfile(candidate):
-                return candidate
     except Exception:
         pass
     return None
+
+
 def _find_exthost_js() -> str | None:
-    """定位 extensionHostProcess.js 的完整路径（与 workbench 同样的广搜回退）"""
+    """定位 extensionHostProcess.js（与 workbench 相同规则，不扫盘）。"""
     try:
         res_root = _cursor_install_root()
         if res_root:
             candidate = os.path.join(res_root, _EXTHOST_REL)
-            if os.path.isfile(candidate):
-                return candidate
-        from core import cursor_patch
-        install = cursor_patch.find_install()
-        if install and install.base_dir:
-            candidate = os.path.join(install.base_dir, 'out', 'vs', 'workbench', 'api', 'node', 'extensionHostProcess.js')
             if os.path.isfile(candidate):
                 return candidate
     except Exception:
@@ -302,16 +319,16 @@ class CursorInjector:
     def is_available(self) -> bool:
         return self._js_path is not None and os.path.isfile(self._js_path)
     def is_injected(self) -> bool:
-        """基础注入检测：i0 + i1 + i2（无感换号）。\n        完整注入时 is_injected() 同样为 True。"""
+        """基础注入检测：i0 + i1 + i2（无感换号）。
+        完整注入时 is_injected() 同样为 True。"""
         if not self.is_available():
             return False
-        else:
-            try:
-                with open(self._js_path, 'rb') as f:
-                    raw = f.read()
-                return b'/*i0*/' in raw and b'/*i1s*/' in raw and (b'/*i2s*/' in raw)
-            except Exception:
-                return False
+        try:
+            return _file_contains_markers(
+                self._js_path, (b'/*i0*/', b'/*i1s*/', b'/*i2s*/')
+            )
+        except Exception:
+            return False
     def injected_version(self) -> str | None:
         """读取已注入代码里的版本标记 /*wxv=x.y.z*/；未注入或旧版无标记返回 None。"""
         if not self.is_available():
@@ -367,7 +384,7 @@ class CursorInjector:
     def inject(self, pro: bool=False) -> tuple[bool, str]:
         """注入 JS 代码。\n\n        pro=False: 仅注入 i0+i1+i2（无感换号）\n        pro=True:  注入全部（i0+i1+i2+i3 + 域名替换 + 正则补丁 + 文本补丁）\n\n        返回 (success, message)\n        """
         if not self.is_available():
-            return (False, '未检测到 Cursor 安装，请确认已正确安装并至少启动过一次')
+            return (False, '未找到 Cursor 安装目录，请在「号池切号」页填写并保存 Cursor 安装路径')
         ok, err = _ensure_writable(self._js_path)
         if not ok:
             return (False, err)

@@ -1,4 +1,4 @@
-"""号池拉取 & 切号测试工具 — 一键启动"""
+"""Cursor 号池助手 — 一键启动"""
 from __future__ import annotations
 
 import os
@@ -31,6 +31,12 @@ def _center_on_screen(widget) -> None:
 def _write_startup_error(exc: BaseException) -> None:
     import traceback
 
+    _bootstrap_paths()
+    try:
+        from version import APP_NAME
+    except Exception:
+        APP_NAME = 'Cursor 号池助手'
+
     log_dir = os.path.join(_TOOL_DIR, 'data')
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, 'startup_error.log')
@@ -43,7 +49,7 @@ def _write_startup_error(exc: BaseException) -> None:
             ctypes.windll.user32.MessageBoxW(
                 0,
                 f'启动失败，详情已写入:\n{log_path}\n\n{exc}',
-                '号池测试工具',
+                APP_NAME,
                 0x10,
             )
         except Exception:

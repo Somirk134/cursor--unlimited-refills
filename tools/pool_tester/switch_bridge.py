@@ -17,22 +17,52 @@ class SwitchOutcome:
     reused_current: bool = False
     mode: str = ''
     steps: list[str] = field(default_factory=list)
+    account_data: dict | None = None
 
 
 class SwitchBridge:
     def __init__(self, api: ApiClient, log: LogFn | None = None):
         self.api = api
         self._log = log or (lambda m: None)
+        self._injector = None
+        self._inject_cache: bool | None = None
+        self._inject_cache_at = 0.0
 
     def _step(self, msg: str) -> None:
         self._log(f'【切号】{msg}')
 
-    def is_injected(self) -> bool:
-        try:
+    def _get_injector(self):
+        if self._injector is None:
             from core.cursor_injector import CursorInjector
-            return CursorInjector().is_injected()
+            self._injector = CursorInjector()
+        return self._injector
+
+    def is_cursor_path_ready(self) -> bool:
+        """是否已能定位到 Cursor workbench（用户配置或标准安装路径）。"""
+        try:
+            return bool(self._get_injector().is_available())
         except Exception:
             return False
+
+    def is_injected(self, *, use_cache: bool = True, cache_ttl: float = 30.0) -> bool:
+        """检测无感注入是否已打入 workbench。结果短时缓存，避免反复读大文件。"""
+        import time
+
+        now = time.time()
+        if use_cache and self._inject_cache is not None and (now - self._inject_cache_at) < cache_ttl:
+            return self._inject_cache
+        try:
+            injected = bool(self._get_injector().is_injected())
+        except Exception:
+            injected = False
+        self._inject_cache = injected
+        self._inject_cache_at = now
+        return injected
+
+    def invalidate_inject_cache(self) -> None:
+        self._inject_cache = None
+        self._inject_cache_at = 0.0
+        self._injector = None
 
     def usage_gate_eval(self) -> tuple[bool, str]:
         try:
@@ -106,8 +136,12 @@ class SwitchBridge:
         mode = self.pick_switch_mode(force_full=force_full)
         self._step(f'切号模式: {"完整重启" if mode == "full" else "无感热替换"}')
         if mode == 'seamless':
-            return self.apply_seamless(email, token, refresh_token=refresh, reused=reused)
-        return self.apply_full(email, token, refresh_token=refresh, reused=reused)
+            outcome = self.apply_seamless(email, token, refresh_token=refresh, reused=reused)
+        else:
+            outcome = self.apply_full(email, token, refresh_token=refresh, reused=reused)
+        if outcome.ok:
+            outcome.account_data = dict(data)
+        return outcome
 
     def switch_local_account(self, email: str, token: str, refresh_token: str = '') -> SwitchOutcome:
         """本地账号登录：强制完整重启 + 尝试刷新 token（避免用过期本地 token）。"""

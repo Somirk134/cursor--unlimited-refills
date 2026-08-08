@@ -91,10 +91,20 @@ def probe_one(account: dict) -> dict:
     }
 
 
-def classify_for_ui(probe_status: str, probe_percent: float | None = None) -> tuple[str, str]:
+def classify_for_ui(
+    probe_status: str,
+    probe_percent: float | None = None,
+    probe_wall_percent: float | None = None,
+) -> tuple[str, str]:
     """返回 (展示文案, QSS objectName)。"""
     s = str(probe_status or '').lower()
     if s == 'limited':
+        pct = probe_percent if isinstance(probe_percent, (int, float)) else None
+        wall = probe_wall_percent if isinstance(probe_wall_percent, (int, float)) else None
+        if isinstance(pct, (int, float)) and pct >= 100:
+            return '已满', 'StatusBadgeProbeBad'
+        if isinstance(wall, (int, float)) and wall >= 100:
+            return '撞墙', 'StatusBadgeProbeBad'
         return '已满', 'StatusBadgeProbeBad'
     if s == 'valid':
         if isinstance(probe_percent, (int, float)) and probe_percent >= 80:

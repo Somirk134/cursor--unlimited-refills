@@ -1,4 +1,4 @@
-"""号池测试工具入口 — 与根目录 run.py 相同，便于在 tools/pool_tester 内双击启动。"""
+"""Cursor 号池助手入口 — 与根目录 run.py 相同，便于在 tools/pool_tester 内双击启动。"""
 from __future__ import annotations
 
 import os

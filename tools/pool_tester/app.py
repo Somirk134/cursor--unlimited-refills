@@ -1,4 +1,4 @@
-"""号池测试工具桌面界面。
+"""Cursor 号池助手桌面界面。
 
 业务逻辑委托给 ApiClient、SwitchBridge、account_store、config_bundle 等模块。
 """
@@ -9,6 +9,7 @@ import os
 import random
 import sys
 import threading
+from datetime import datetime
 from typing import Callable
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +19,7 @@ for _path in (CURRENT_DIR, SRC_DIR):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from PySide6.QtCore import QObject, Qt, QRectF, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QRectF, QSize, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,7 +35,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -74,6 +74,7 @@ from config_bundle import (
     import_bundle,
     reset_device_code,
 )
+from version import APP_NAME
 from switch_bridge import SwitchBridge, SwitchOutcome
 from seamless_bootstrap import sync_seamless_config, wire_seamless_server
 from startup_splash import create_startup_overlay
@@ -129,14 +130,34 @@ def _status_label(status: str) -> tuple[str, str]:
     return status or "—", "StatusBadgeDefault"
 
 
+def _effective_usage_percent(account: dict) -> int | None:
+    """用量条与探测判定统一口径：周期用量与撞墙口径取较高值。"""
+    pct = account.get("probe_percent")
+    wall = account.get("probe_wall_percent")
+    values: list[float] = []
+    if isinstance(pct, (int, float)):
+        values.append(float(pct))
+    if isinstance(wall, (int, float)):
+        values.append(float(wall))
+    if not values:
+        return None
+    return max(0, min(100, int(round(max(values)))))
+
+
 def _usage_bar_info(account: dict) -> tuple[int | None, str, str]:
     """返回 (用量百分比 0-100 或 None, 进度条配色 ok/warn/full, tooltip)。"""
     probe_status = str(account.get("probe_status") or "").lower()
     pct = account.get("probe_percent")
+    wall = account.get("probe_wall_percent")
     msg = str(account.get("probe_message") or "")
-    if isinstance(pct, (int, float)):
-        value = max(0, min(100, int(round(float(pct)))))
-        tip = msg or f"用量 {value}%"
+    value = _effective_usage_percent(account)
+    if value is not None:
+        parts: list[str] = []
+        if isinstance(pct, (int, float)):
+            parts.append(f"周期用量 {int(round(float(pct)))}%")
+        if isinstance(wall, (int, float)):
+            parts.append(f"撞墙口径 {int(round(float(wall)))}%")
+        tip = msg or " · ".join(parts) or f"用量 {value}%"
         if probe_status == "limited" or value >= 100:
             return value, "full", tip
         if value >= 80:
@@ -151,7 +172,7 @@ def _usage_bar_info(account: dict) -> tuple[int | None, str, str]:
 
 
 class UsageBarWidget(QWidget):
-    """胶囊用量条 — 轨道与填充均为完整圆角胶囊，百分比居中。"""
+    """胶囊用量条 — 随列宽自适应，轨道与填充均为完整圆角。"""
 
     _PALETTES = {
         "ok": ("#22c55e", "#e8edf3", "#ffffff", "#475569"),
@@ -163,15 +184,24 @@ class UsageBarWidget(QWidget):
         super().__init__(parent)
         self._value = max(0, min(100, int(value)))
         self._variant = variant if variant in self._PALETTES else "ok"
-        self.setFixedSize(120, 22)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(22)
+        self.setMaximumHeight(22)
+        self.setMinimumWidth(72)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, _event) -> None:
         fill_c, track_c, text_on_fill, text_on_track = self._PALETTES[self._variant]
-        w, h = self.width(), self.height()
-        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
-        radius = rect.height() / 2.0
+        inset_x, inset_y = 1.0, 1.0
+        rect = QRectF(
+            inset_x,
+            inset_y,
+            max(0.0, self.width() - inset_x * 2),
+            max(0.0, self.height() - inset_y * 2),
+        )
+        if rect.width() < 4 or rect.height() < 4:
+            return
 
+        radius = rect.height() / 2.0
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -184,13 +214,16 @@ class UsageBarWidget(QWidget):
 
         if self._value > 0:
             fill_w = rect.width() * self._value / 100.0
-            if fill_w > 0:
-                clip = QPainterPath()
-                clip.addRect(rect.x(), rect.y(), fill_w, rect.height())
-                painter.setClipPath(clip)
+            if fill_w >= rect.width() - 0.5:
                 painter.setBrush(QColor(fill_c))
                 painter.drawPath(pill)
-                painter.setClipping(False)
+            elif fill_w > 0:
+                fill_path = QPainterPath()
+                fill_rect = QRectF(rect.x(), rect.y(), fill_w, rect.height())
+                fill_r = min(radius, fill_w / 2.0)
+                fill_path.addRoundedRect(fill_rect, fill_r, fill_r)
+                painter.setBrush(QColor(fill_c))
+                painter.drawPath(fill_path)
 
         painter.setPen(QColor(text_on_fill if self._value >= 52 else text_on_track))
         font = QFont(self.font())
@@ -202,6 +235,520 @@ class UsageBarWidget(QWidget):
             int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
             f"{self._value}%",
         )
+
+
+class DonutChartWidget(QWidget):
+    """小尺寸环形图。"""
+
+    def __init__(
+        self,
+        segments: list[tuple[int, str]] | None = None,
+        *,
+        hole_ratio: float = 0.58,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._segments: list[tuple[int, str]] = []
+        self._hole_ratio = hole_ratio
+        self.setMinimumSize(88, 88)
+        if segments:
+            self.set_segments(segments)
+
+    def set_segments(self, segments: list[tuple[int, str]]) -> None:
+        self._segments = [(max(0, int(value)), color) for value, color in segments if int(value) > 0]
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(120, 120)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        self._paint_donut(painter, rect, self._segments, self._hole_ratio)
+
+    @staticmethod
+    def _paint_donut(
+        painter: QPainter,
+        rect: QRectF,
+        segments: list[tuple[int, str]],
+        hole_ratio: float,
+    ) -> None:
+        total = sum(value for value, _ in segments)
+        if total <= 0:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#e2e8f0"))
+            painter.drawEllipse(rect)
+            return
+        outer = min(rect.width(), rect.height())
+        cx, cy = rect.center().x(), rect.center().y()
+        r_outer = outer / 2.0
+        r_inner = r_outer * hole_ratio
+        start = 90.0
+        for value, color in segments:
+            span = value / total * 360.0
+            if span <= 0:
+                continue
+            path = QPainterPath()
+            path.moveTo(cx, cy)
+            path.arcTo(cx - r_outer, cy - r_outer, r_outer * 2, r_outer * 2, start, -span)
+            path.closeSubpath()
+            inner = QPainterPath()
+            inner.addEllipse(cx - r_inner, cy - r_inner, r_inner * 2, r_inner * 2)
+            path = path.subtracted(inner)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(color))
+            painter.drawPath(path)
+            start -= span
+
+
+class StackedBarChartWidget(QWidget):
+    """横向堆叠条形图。"""
+
+    def __init__(self, segments: list[tuple[int, str]] | None = None, parent=None):
+        super().__init__(parent)
+        self._segments: list[tuple[int, str]] = []
+        self.setMinimumHeight(18)
+        self.setMaximumHeight(18)
+        if segments:
+            self.set_segments(segments)
+
+    def set_segments(self, segments: list[tuple[int, str]]) -> None:
+        self._segments = [(max(0, int(value)), color) for value, color in segments if int(value) > 0]
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0, 1, 0, -1)
+        total = sum(value for value, _ in self._segments)
+        if total <= 0 or rect.width() <= 0:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#e2e8f0"))
+            painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+            return
+        radius = rect.height() / 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#e2e8f0"))
+        painter.drawRoundedRect(rect, radius, radius)
+        x = rect.x()
+        for idx, (value, color) in enumerate(self._segments):
+            width = rect.width() * value / total
+            if width <= 0:
+                continue
+            segment = QRectF(x, rect.y(), width, rect.height())
+            if idx == 0 and len(self._segments) == 1:
+                painter.setBrush(QColor(color))
+                painter.drawRoundedRect(segment, radius, radius)
+            elif idx == 0:
+                path = QPainterPath()
+                path.addRoundedRect(segment, radius, radius)
+                clip = QPainterPath()
+                clip.addRect(segment.x(), segment.y(), segment.width() + radius, segment.height())
+                painter.setBrush(QColor(color))
+                painter.drawPath(path.intersected(clip))
+            elif idx == len(self._segments) - 1:
+                path = QPainterPath()
+                path.addRoundedRect(segment, radius, radius)
+                clip = QPainterPath()
+                clip.addRect(segment.x() - radius, segment.y(), segment.width() + radius, segment.height())
+                painter.setBrush(QColor(color))
+                painter.drawPath(path.intersected(clip))
+            else:
+                painter.setBrush(QColor(color))
+                painter.drawRect(segment)
+            x += width
+
+
+class AccountStatsChipWidget(QWidget):
+    """账号库统计摘要：迷你环形图 + 可切/已满/已用。"""
+
+    clicked = Signal()
+
+    _PROBE_COLORS = {
+        "ok": "#22c55e",
+        "warn": "#f97316",
+        "limited": "#ef4444",
+        "expired": "#a855f7",
+        "unprobed": "#cbd5e1",
+        "unknown": "#94a3b8",
+        "other": "#64748b",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("AccountStatsChip")
+        self.setFixedHeight(40)
+        self.setMinimumWidth(228)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._stats: dict = {}
+        self._summary = "暂无账号"
+        self._enabled = False
+
+    def set_stats(self, stats: dict) -> None:
+        self._stats = stats
+        total = int(stats.get("total") or 0)
+        if total <= 0:
+            self._enabled = False
+            self._summary = "暂无账号"
+        else:
+            self._enabled = True
+            combo = stats.get("combo") or {}
+            probe = stats.get("probe") or {}
+            local = stats.get("local") or {}
+            ready = int(combo.get("ready") or 0)
+            limited = int(probe.get("limited") or 0)
+            used = int(local.get("used") or 0)
+            self._summary = f"可切 {ready}  ·  已满 {limited}  ·  已用 {used}"
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._enabled and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect()
+        painter.setPen(QColor("#dbe3ee"))
+        painter.setBrush(QColor("#f8fafc"))
+        painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        if not self._enabled:
+            painter.setPen(QColor("#94a3b8"))
+            font = QFont(self.font())
+            font.setPixelSize(12)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), self._summary)
+            return
+        probe = self._stats.get("probe") or {}
+        segments = [
+            (int(probe.get(key) or 0), color)
+            for key, color in self._PROBE_COLORS.items()
+            if int(probe.get(key) or 0) > 0
+        ]
+        chart_size = 28.0
+        chart_x = 8.0
+        chart_y = (rect.height() - chart_size) / 2.0
+        DonutChartWidget._paint_donut(
+            painter,
+            QRectF(chart_x, chart_y, chart_size, chart_size),
+            segments,
+            0.58,
+        )
+        painter.setPen(QColor("#334155"))
+        font = QFont(self.font())
+        font.setPixelSize(12)
+        font.setBold(True)
+        painter.setFont(font)
+        text_rect = QRectF(
+            chart_x + chart_size + 8,
+            0,
+            rect.width() - chart_x - chart_size - 12,
+            rect.height(),
+        )
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            self._summary,
+        )
+
+
+class AppDialog(QDialog):
+    """统一信息/确认弹窗 — 替代系统 QMessageBox。"""
+
+    def __init__(
+        self,
+        parent=None,
+        *,
+        title: str,
+        message: str = "",
+        lines: list[str] | None = None,
+        note: str = "",
+        kind: str = "info",
+        ok_text: str = "好的",
+        confirm_text: str = "确定",
+        cancel_text: str = "取消",
+        show_cancel: bool = False,
+        danger: bool = False,
+    ):
+        super().__init__(parent)
+        self.setObjectName("AppDialog")
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(400)
+        self.setMaximumWidth(460)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
+
+        title_lbl = QLabel(title)
+        title_lbl.setObjectName("AppDialogTitle")
+        root.addWidget(title_lbl)
+
+        if message:
+            msg_lbl = QLabel(message)
+            msg_lbl.setObjectName("AppDialogMessage")
+            msg_lbl.setWordWrap(True)
+            msg_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            root.addWidget(msg_lbl)
+
+        if lines:
+            tips_panel = QFrame()
+            tips_panel.setObjectName("AppDialogTipsPanel")
+            tips_lay = QVBoxLayout(tips_panel)
+            tips_lay.setContentsMargins(14, 12, 14, 12)
+            tips_lay.setSpacing(8)
+            for tip in lines:
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                dot = QLabel("•")
+                dot.setObjectName("AppDialogBullet")
+                dot.setFixedWidth(12)
+                line = QLabel(tip)
+                line.setObjectName("AppDialogTip")
+                line.setWordWrap(True)
+                line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                row.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+                row.addWidget(line, 1)
+                tips_lay.addLayout(row)
+            root.addWidget(tips_panel)
+
+        if note:
+            note_lbl = QLabel(note)
+            note_obj = "AppDialogNoteError" if kind == "error" else "AppDialogNote"
+            note_lbl.setObjectName(note_obj)
+            note_lbl.setWordWrap(True)
+            root.addWidget(note_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        btn_row.addStretch(1)
+        if show_cancel:
+            cancel_btn = QPushButton(cancel_text)
+            cancel_btn.setObjectName("SwitchConfirmCancelBtn")
+            cancel_btn.setFixedHeight(36)
+            cancel_btn.setMinimumWidth(88)
+            cancel_btn.clicked.connect(self.reject)
+            btn_row.addWidget(cancel_btn)
+            action_btn = QPushButton(confirm_text)
+            action_btn.setObjectName("DangerBtn" if danger else "PrimaryBtn")
+            action_btn.setFixedHeight(36)
+            action_btn.setMinimumWidth(96)
+            action_btn.clicked.connect(self.accept)
+            btn_row.addWidget(action_btn)
+        else:
+            ok_btn = QPushButton(ok_text)
+            ok_btn.setObjectName("PrimaryBtn")
+            ok_btn.setFixedHeight(36)
+            ok_btn.setMinimumWidth(88)
+            ok_btn.clicked.connect(self.accept)
+            btn_row.addWidget(ok_btn)
+        root.addLayout(btn_row)
+
+
+def app_alert(
+    parent,
+    title: str,
+    message: str = "",
+    *,
+    kind: str = "info",
+    lines: list[str] | None = None,
+    note: str = "",
+    ok_text: str = "好的",
+) -> None:
+    AppDialog(
+        parent,
+        title=title,
+        message=message,
+        lines=lines,
+        note=note,
+        kind=kind,
+        ok_text=ok_text,
+    ).exec()
+
+
+def app_confirm(
+    parent,
+    title: str,
+    message: str = "",
+    *,
+    kind: str = "warning",
+    lines: list[str] | None = None,
+    note: str = "",
+    confirm_text: str = "确定",
+    cancel_text: str = "取消",
+    danger: bool = False,
+) -> bool:
+    dlg = AppDialog(
+        parent,
+        title=title,
+        message=message,
+        lines=lines,
+        note=note,
+        kind=kind,
+        confirm_text=confirm_text,
+        cancel_text=cancel_text,
+        show_cancel=True,
+        danger=danger,
+    )
+    return dlg.exec() == QDialog.DialogCode.Accepted
+
+
+class SwitchDoneDialog(QDialog):
+    """切号成功提示 — 替代系统 QMessageBox，布局更紧凑。"""
+
+    def __init__(
+        self,
+        *,
+        email: str,
+        message: str,
+        cooldown_seconds: int = 0,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setObjectName("SwitchDoneDialog")
+        self.setWindowTitle("切号完成")
+        self.setModal(True)
+        self.setFixedWidth(400)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(12)
+
+        title = QLabel("换号成功")
+        title.setObjectName("SwitchDoneTitle")
+        root.addWidget(title)
+
+        subtitle = QLabel(message or "Cursor 已完整重启。")
+        subtitle.setObjectName("SwitchDoneSubtitle")
+        subtitle.setWordWrap(True)
+        root.addWidget(subtitle)
+
+        email_card = QFrame()
+        email_card.setObjectName("SwitchDoneEmailCard")
+        email_lay = QVBoxLayout(email_card)
+        email_lay.setContentsMargins(14, 10, 14, 10)
+        email_lay.setSpacing(4)
+        email_lbl = QLabel("当前账号")
+        email_lbl.setObjectName("SwitchDoneEmailLabel")
+        email_val = QLabel(email or "—")
+        email_val.setObjectName("SwitchDoneEmailValue")
+        email_val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        email_lay.addWidget(email_lbl)
+        email_lay.addWidget(email_val)
+        root.addWidget(email_card)
+
+        if cooldown_seconds > 0:
+            note = QLabel(f"已启动 {cooldown_seconds} 秒冷却，期间无法再次切号。")
+            note.setObjectName("SwitchDoneNote")
+            note.setWordWrap(True)
+            root.addWidget(note)
+
+        close_btn = QPushButton("好的")
+        close_btn.setObjectName("PrimaryBtn")
+        close_btn.setFixedHeight(36)
+        close_btn.setMinimumWidth(88)
+        close_btn.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        root.addLayout(btn_row)
+
+
+class SwitchConfirmDialog(QDialog):
+    """号池切号确认 — 替代系统 QMessageBox.question。"""
+
+    def __init__(
+        self,
+        *,
+        mode: str,
+        cooldown_seconds: int = 60,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setObjectName("SwitchConfirmDialog")
+        self.setWindowTitle("确认切号")
+        self.setModal(True)
+        self.setFixedWidth(420)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
+
+        title = QLabel("确认切号")
+        title.setObjectName("SwitchConfirmTitle")
+        root.addWidget(title)
+
+        desc = QLabel("将从号池分配账号，并自动登录 Cursor。")
+        desc.setObjectName("SwitchConfirmDesc")
+        desc.setWordWrap(True)
+        root.addWidget(desc)
+
+        mode_card = QFrame()
+        mode_card.setObjectName("SwitchConfirmModeCard")
+        mode_lay = QHBoxLayout(mode_card)
+        mode_lay.setContentsMargins(14, 12, 14, 12)
+        mode_lay.setSpacing(10)
+        mode_key = QLabel("切号模式")
+        mode_key.setObjectName("SwitchConfirmModeKey")
+        mode_val = QLabel(mode or "—")
+        seamless = "无感" in str(mode)
+        mode_val.setObjectName(
+            "SwitchConfirmModeValueSeamless" if seamless else "SwitchConfirmModeValueFull"
+        )
+        mode_lay.addWidget(mode_key)
+        mode_lay.addStretch(1)
+        mode_lay.addWidget(mode_val)
+        root.addWidget(mode_card)
+
+        tips_panel = QFrame()
+        tips_panel.setObjectName("SwitchConfirmTipsPanel")
+        tips_lay = QVBoxLayout(tips_panel)
+        tips_lay.setContentsMargins(14, 12, 14, 12)
+        tips_lay.setSpacing(8)
+        for tip in (
+            "无感模式需 Cursor 正在运行，且注入已生效",
+            "若换号后仍不可用，请勾选「强制完整重启」后重试",
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            dot = QLabel("•")
+            dot.setObjectName("SwitchConfirmBullet")
+            dot.setFixedWidth(12)
+            line = QLabel(tip)
+            line.setObjectName("SwitchConfirmTip")
+            line.setWordWrap(True)
+            row.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(line, 1)
+            tips_lay.addLayout(row)
+        root.addWidget(tips_panel)
+
+        if cooldown_seconds > 0:
+            note = QLabel(f"切号成功后将有 {cooldown_seconds} 秒冷却，期间无法再次切号。")
+            note.setObjectName("SwitchConfirmNote")
+            note.setWordWrap(True)
+            root.addWidget(note)
+
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setObjectName("SwitchConfirmCancelBtn")
+        cancel_btn.setFixedHeight(36)
+        cancel_btn.setMinimumWidth(88)
+        cancel_btn.clicked.connect(self.reject)
+        confirm_btn = QPushButton("开始切号")
+        confirm_btn.setObjectName("PrimaryBtn")
+        confirm_btn.setFixedHeight(36)
+        confirm_btn.setMinimumWidth(104)
+        confirm_btn.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        btn_row.addStretch(1)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(confirm_btn)
+        root.addLayout(btn_row)
+
 
 _BANNER_STYLES = {
     "info": "InfoBanner",
@@ -349,6 +896,48 @@ class AccountStatsDialog(QDialog):
         probe = stats.get("probe") or {}
         combo = stats.get("combo") or {}
 
+        chart_panel = QFrame()
+        chart_panel.setObjectName("StatsChartPanel")
+        chart_lay = QHBoxLayout(chart_panel)
+        chart_lay.setContentsMargins(16, 14, 16, 14)
+        chart_lay.setSpacing(18)
+
+        local_segments = [
+            (int(local.get("available") or 0), "#22c55e"),
+            (int(local.get("used") or 0), "#f97316"),
+            (int(local.get("other") or 0), "#94a3b8"),
+        ]
+        local_chart_wrap = QVBoxLayout()
+        local_chart_wrap.setSpacing(6)
+        local_chart = DonutChartWidget(local_segments)
+        local_chart.setFixedSize(108, 108)
+        local_chart_wrap.addWidget(local_chart, 0, Qt.AlignmentFlag.AlignHCenter)
+        local_chart_wrap.addWidget(self._chart_caption("本地状态"), 0, Qt.AlignmentFlag.AlignHCenter)
+        chart_lay.addLayout(local_chart_wrap, 1)
+
+        probe_segments = [
+            (int(probe.get("ok") or 0), "#22c55e"),
+            (int(probe.get("warn") or 0), "#f97316"),
+            (int(probe.get("limited") or 0), "#ef4444"),
+            (int(probe.get("expired") or 0), "#a855f7"),
+            (int(probe.get("unprobed") or 0), "#cbd5e1"),
+            (int(probe.get("unknown") or 0), "#94a3b8"),
+            (int(probe.get("other") or 0), "#64748b"),
+        ]
+        probe_chart_wrap = QVBoxLayout()
+        probe_chart_wrap.setSpacing(6)
+        probe_chart = DonutChartWidget(probe_segments)
+        probe_chart.setFixedSize(108, 108)
+        probe_chart_wrap.addWidget(probe_chart, 0, Qt.AlignmentFlag.AlignHCenter)
+        probe_chart_wrap.addWidget(self._chart_caption("探测状态"), 0, Qt.AlignmentFlag.AlignHCenter)
+        chart_lay.addLayout(probe_chart_wrap, 1)
+        root.addWidget(chart_panel)
+
+        probe_bar = StackedBarChartWidget(probe_segments)
+        probe_bar.setMinimumHeight(20)
+        probe_bar.setMaximumHeight(20)
+        root.addWidget(probe_bar)
+
         root.addWidget(self._section_title("本地状态"))
         local_row = QHBoxLayout()
         local_row.setSpacing(10)
@@ -367,7 +956,7 @@ class AccountStatsDialog(QDialog):
         probe_items = [
             (probe.get("ok", 0), "可用", "StatsMetricValueOk", "用量正常"),
             (probe.get("warn", 0), "将满", "StatsMetricValueWarn", "用量 ≥ 80%"),
-            (probe.get("limited", 0), "已满", "StatsMetricValueWarn", "额度用尽"),
+            (probe.get("limited", 0), "已满/撞墙", "StatsMetricValueWarn", "额度用尽或撞墙"),
             (probe.get("expired", 0), "过期", "StatsMetricValueWarn", "Token 失效"),
             (probe.get("unprobed", 0), "未探测", "StatsMetricValueMuted", "尚未探测"),
             (probe.get("unknown", 0), "未确定", "StatsMetricValueMuted", "限流或网络"),
@@ -436,6 +1025,13 @@ class AccountStatsDialog(QDialog):
     def _section_title(text: str) -> QLabel:
         lbl = QLabel(text)
         lbl.setObjectName("StatsSectionTitle")
+        return lbl
+
+    @staticmethod
+    def _chart_caption(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("StatsChartCaption")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         return lbl
 
 
@@ -597,10 +1193,12 @@ class ApiWorker(QObject):
 
 class MainWindow(QMainWindow):
     auto_switch_sig = Signal(str)
+    ui_log_sig = Signal(str)
+    inject_status_sig = Signal(bool, bool)  # injected, path_ready
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("号池拉取 & 切号测试工具")
+        self.setWindowTitle(APP_NAME)
         self.resize(1180, 760)
         self.setMinimumSize(1040, 680)
         self.setStyleSheet(APP_STYLESHEET)
@@ -628,6 +1226,12 @@ class MainWindow(QMainWindow):
         self._startup_busy = False
         self._startup_overlay = None
         self._startup_step = 0
+        self._startup_refresh_started = False
+        self._startup_refresh_done = False
+        self._startup_finished = False
+        self._log_buffer: list[str] = []
+        self._injected_cached = False
+        self._inject_refreshing = False
 
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._on_poll_tick)
@@ -637,6 +1241,8 @@ class MainWindow(QMainWindow):
         self._switch_cooldown_timer.timeout.connect(self._on_switch_cooldown_tick)
 
         self.auto_switch_sig.connect(self._on_auto_switched)
+        self.ui_log_sig.connect(self._append_log_ui)
+        self.inject_status_sig.connect(self._on_inject_status)
         self._load_persisted_auth_state()
         self._build_ui()
         self._wire_worker()
@@ -644,26 +1250,24 @@ class MainWindow(QMainWindow):
         self._refresh_device_display()
         self._update_auth_ui()
 
-    def _startup_steps(self) -> list[tuple[str, Callable[[], object]]]:
+    def _startup_steps(self) -> list[tuple[str, int, Callable[[], object]]]:
         return [
-            ('正在加载号池页面…', lambda: self._ensure_page(3)),
-            ('正在加载账号库…', lambda: self._ensure_page(4, defer_refresh=True)),
-            ('正在同步账号数据…', lambda: self._refresh_table()),
-            ('正在加载设备页面…', lambda: self._ensure_page(1)),
-            ('正在加载对话备份…', lambda: self._ensure_page(2)),
-            ('正在加载日志页面…', lambda: self._ensure_page(5)),
-            ('正在恢复登录状态…', lambda: self._bootstrap_session()),
+            ('正在加载号池页面…', 12, lambda: self._ensure_page(3)),
+            ('正在加载账号库…', 24, lambda: self._ensure_page(4, defer_refresh=True)),
+            ('正在加载设备页面…', 36, lambda: self._ensure_page(1)),
+            ('正在加载对话备份…', 48, lambda: self._ensure_page(2)),
+            ('正在加载日志页面…', 60, lambda: self._ensure_page(5)),
         ]
 
     def _ensure_startup_overlay(self) -> None:
         if self._startup_overlay is None:
             self._startup_overlay = create_startup_overlay(self)
 
-    def _show_startup_overlay(self, message: str) -> None:
+    def _show_startup_overlay(self, message: str, percent: int = 0) -> None:
         self._startup_busy = True
         self._ensure_startup_overlay()
         self._startup_overlay.setGeometry(self.rect())
-        self._startup_overlay.set_message(message)
+        self._startup_overlay.set_progress(percent, message)
         self._startup_overlay.raise_()
         self._startup_overlay.show()
         if hasattr(self, 'nav_list'):
@@ -677,30 +1281,77 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'nav_list'):
             self.nav_list.setEnabled(True)
 
-    def _run_startup_step(self) -> None:
-        steps = self._startup_steps()
-        if self._startup_step >= len(steps):
-            self._hide_startup_overlay()
-            QTimer.singleShot(0, self._start_seamless_server)
-            return
-        message, action = steps[self._startup_step]
-        self._startup_step += 1
-        self._show_startup_overlay(message)
-        try:
-            action()
-        except Exception as e:
-            self._append_log(f'[startup] 步骤失败: {e}')
+    def _on_startup_refresh_progress(self, done: int, total: int) -> None:
+        if total <= 0:
+            pct, msg = 90, '正在同步账号数据…'
+        else:
+            pct = 62 + int(33 * done / max(total, 1))
+            msg = f'正在同步账号数据…（{done}/{total}）'
+        self._show_startup_overlay(msg, min(pct, 98))
+
+    def _on_startup_refresh_done(self) -> None:
+        self._startup_refresh_done = True
         QTimer.singleShot(0, self._run_startup_step)
+
+    def _finish_startup(self) -> None:
+        if self._startup_finished:
+            return
+        self._startup_finished = True
+        self._hide_startup_overlay()
+        self._flush_log_buffer()
+        QTimer.singleShot(0, self._post_startup)
+        QTimer.singleShot(200, self._refresh_inject_status)
+
+    def _post_startup(self) -> None:
+        try:
+            self._bootstrap_session(defer_sync=True)
+        except Exception as e:
+            self._append_log(f'[startup] 恢复登录失败: {e}')
+        QTimer.singleShot(0, self._start_seamless_server)
+        if self.api.is_logged_in:
+            threading.Thread(target=self._sync_seamless_auto_switch, daemon=True).start()
+
+    def _run_startup_step(self) -> None:
+        if self._startup_finished:
+            return
+
+        steps = self._startup_steps()
+        if self._startup_step < len(steps):
+            message, percent, action = steps[self._startup_step]
+            self._startup_step += 1
+            self._show_startup_overlay(message, percent)
+            try:
+                action()
+            except Exception as e:
+                self._append_log(f'[startup] 步骤失败: {e}')
+            QTimer.singleShot(0, self._run_startup_step)
+            return
+
+        if not self._startup_refresh_done:
+            if not self._startup_refresh_started:
+                self._startup_refresh_started = True
+                self._show_startup_overlay('正在同步账号数据…', 62)
+                self._refresh_table_chunked(
+                    on_progress=self._on_startup_refresh_progress,
+                    on_done=self._on_startup_refresh_done,
+                )
+            return
+
+        self._show_startup_overlay('启动完成', 100)
+        QTimer.singleShot(50, self._finish_startup)
 
     def begin_startup(self, app=None, splash=None) -> None:
         """显示主窗口与全屏遮罩，分步完成耗时初始化后再允许操作。"""
+        self._startup_step = 0
+        self._startup_refresh_started = False
+        self._startup_refresh_done = False
+        self._startup_finished = False
         self.show()
         if app is not None:
             app.processEvents()
-        self._show_startup_overlay('正在打开窗口…')
+        self._show_startup_overlay('正在打开窗口…', 4)
         if splash is not None:
             splash.finish(self)
-        self._startup_step = 0
         QTimer.singleShot(0, self._run_startup_step)
 
     def resizeEvent(self, event) -> None:
@@ -797,6 +1448,8 @@ class MainWindow(QMainWindow):
         self._pages_ready[index] = True
         if index == 3:
             self._load_pool_settings()
+            self._flush_log_buffer()
+            QTimer.singleShot(0, self._refresh_inject_status)
         elif index == 4:
             self._load_probe_settings()
             if not defer_refresh:
@@ -807,6 +1460,7 @@ class MainWindow(QMainWindow):
             cfg = load_config()
             if hasattr(self, "verbose_log_cb"):
                 self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
+            self._flush_log_buffer()
 
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
@@ -816,7 +1470,7 @@ class MainWindow(QMainWindow):
         sb.setContentsMargins(18, 22, 18, 18)
         sb.setSpacing(14)
 
-        title = QLabel("号池测试工具")
+        title = QLabel(APP_NAME)
         title.setObjectName("SidebarTitle")
         sub = QLabel("拉取 · 切号 · 风控")
         sub.setObjectName("SidebarSub")
@@ -1184,7 +1838,30 @@ class MainWindow(QMainWindow):
         sp = switch_panel.layout()
         title = QLabel("Cursor 切号")
         title.setObjectName("AuthSectionTitle")
-        self.inject_label = QLabel("检测注入状态中…")
+
+        path_title = QLabel("Cursor 安装目录")
+        path_title.setObjectName("FieldLabel")
+        self.cursor_path_input = QLineEdit()
+        self.cursor_path_input.setPlaceholderText(
+            r"例如 C:\Users\你的用户名\AppData\Local\Programs\cursor"
+        )
+        self.cursor_path_browse_btn = QPushButton("浏览…")
+        self.cursor_path_browse_btn.clicked.connect(self._on_browse_cursor_path)
+        self.cursor_path_save_btn = QPushButton("保存路径")
+        self.cursor_path_save_btn.setObjectName("PrimaryBtn")
+        self.cursor_path_save_btn.clicked.connect(self._on_save_cursor_path)
+        path_row = QHBoxLayout()
+        path_row.setSpacing(8)
+        path_row.addWidget(self.cursor_path_input, 1)
+        path_row.addWidget(self.cursor_path_browse_btn)
+        path_row.addWidget(self.cursor_path_save_btn)
+        path_hint = QLabel(
+            "请填写 Cursor 安装根目录（含 Cursor.exe 的文件夹）。不做自动扫盘，保存后才检测注入。"
+        )
+        path_hint.setObjectName("HintLabel")
+        path_hint.setWordWrap(True)
+
+        self.inject_label = QLabel("请先配置 Cursor 安装目录")
         self.inject_label.setObjectName("HintLabel")
         self.force_full_cb = QCheckBox("强制完整重启（无感失败或账号不可用时勾选）")
         self.switch_pool_btn = QPushButton("从号池获取并登录 Cursor")
@@ -1200,12 +1877,16 @@ class MainWindow(QMainWindow):
         self.switch_status.setObjectName("InfoBanner")
         self.switch_status.setWordWrap(True)
         sp.addWidget(title)
+        sp.addWidget(path_title)
+        sp.addLayout(path_row)
+        sp.addWidget(path_hint)
         sp.addWidget(self.inject_label)
         sp.addWidget(self.force_full_cb)
         sp.addWidget(self.switch_pool_btn)
         sp.addWidget(self.switch_cooldown_bar)
         sp.addWidget(self.switch_status)
         sp.addStretch(1)
+        self._load_cursor_path_ui()
 
         fetch_panel = self._panel()
         fetch_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -1313,12 +1994,7 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.setSpacing(10)
         header.addWidget(self._page_header("账号库", "本地保存的拉取账号，可一键登录 Cursor。"), 1)
-        self.accounts_stats_chip = QPushButton("—")
-        self.accounts_stats_chip.setObjectName("AccountStatsChip")
-        self.accounts_stats_chip.setFixedHeight(40)
-        self.accounts_stats_chip.setMinimumWidth(148)
-        self.accounts_stats_chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.accounts_stats_chip.setToolTip("点击查看账号库统计详情")
+        self.accounts_stats_chip = AccountStatsChipWidget()
         self.accounts_stats_chip.clicked.connect(self._show_account_stats_dialog)
         export_btn = QPushButton("导出")
         export_btn.setObjectName("AccountsHeaderBtn")
@@ -1329,6 +2005,7 @@ class MainWindow(QMainWindow):
         clear_btn.setFixedSize(72, 40)
         clear_btn.clicked.connect(self._on_clear_accounts)
         header.addWidget(self.accounts_stats_chip)
+        self.accounts_stats_chip.setToolTip("点击查看账号库统计详情（可切 = 本地可用且探测正常）")
         header.addWidget(export_btn)
         header.addWidget(clear_btn)
         root.addLayout(header)
@@ -1371,7 +2048,7 @@ class MainWindow(QMainWindow):
         self.table = QTableWidget(0, 6)
         self.table.setObjectName("AccountTable")
         self.table.setHorizontalHeaderLabels(["邮箱", "本地", "探测", "用量", "操作", "拉取时间"])
-        for col in (1, 2):
+        for col in (1, 2, 3):
             header_item = self.table.horizontalHeaderItem(col)
             if header_item:
                 header_item.setTextAlignment(
@@ -1390,11 +2067,12 @@ class MainWindow(QMainWindow):
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(1, 78)
         self.table.setColumnWidth(2, 78)
+        self.table.setColumnWidth(3, 108)
         self.table.setColumnWidth(4, 330)
         self.table.setColumnWidth(5, 172)
         _apply_table_palette(self.table)
@@ -1427,7 +2105,7 @@ class MainWindow(QMainWindow):
         self.chip_activated.setText("已激活" if self._device_activated else "未激活")
         self.chip_quota.setText(self._quota_display_text())
         self.chip_expire.setText(_format_expire_time(self._end_time))
-        self.chip_inject.setText("开启" if hasattr(self, "inject_label") and "已开启" in self.inject_label.text() else "关闭")
+        self.chip_inject.setText("开启" if self._injected_cached else "关闭")
 
     def _wire_worker(self) -> None:
         self.worker.log.connect(self._append_log)
@@ -1448,16 +2126,47 @@ class MainWindow(QMainWindow):
     def _run_bg(self, fn) -> None:
         threading.Thread(target=fn, daemon=True).start()
 
-    @Slot(str)
     def _append_log(self, text: str) -> None:
-        ts = datetime.now().strftime("%H:%M:%S")
+        """任意线程可调用；实际写 UI 通过信号回到主线程。"""
+        self.ui_log_sig.emit(str(text or ""))
+
+    def _flush_log_buffer(self) -> None:
+        if not self._log_buffer:
+            return
+        pending = self._log_buffer[:]
+        self._log_buffer.clear()
+        for line in pending:
+            if hasattr(self, "log_view"):
+                self.log_view.append(line)
+            if hasattr(self, "pool_log_view") and any(
+                marker in line for marker in _POOL_LOG_MARKERS
+            ):
+                self.pool_log_view.append(line)
+        if hasattr(self, "log_view"):
+            self.log_view.ensureCursorVisible()
+        if hasattr(self, "pool_log_view"):
+            self.pool_log_view.ensureCursorVisible()
+
+    @Slot(str)
+    def _append_log_ui(self, text: str) -> None:
+        try:
+            ts = datetime.now().strftime("%H:%M:%S")
+        except Exception:
+            ts = "--:--:--"
         line = f"[{ts}] {text}"
+        wrote = False
         if hasattr(self, "log_view"):
             self.log_view.append(line)
             self.log_view.ensureCursorVisible()
+            wrote = True
         if hasattr(self, "pool_log_view") and any(marker in text for marker in _POOL_LOG_MARKERS):
             self.pool_log_view.append(line)
             self.pool_log_view.ensureCursorVisible()
+            wrote = True
+        if not wrote:
+            self._log_buffer.append(line)
+            if len(self._log_buffer) > 800:
+                self._log_buffer = self._log_buffer[-600:]
 
     def _on_clear_pool_log(self) -> None:
         if hasattr(self, "pool_log_view"):
@@ -1502,21 +2211,32 @@ class MainWindow(QMainWindow):
         try:
             info = export_bundle(path)
             self._append_log(f"已导出克隆包: {path}\n  device_code={info.get('device_code')}\n  含登录会话={info.get('has_user')}  本地激活标记={info.get('activated')}\n  ⚠ 含 token，请勿泄露")
-            QMessageBox.information(self, "导出成功", f"已保存到:\n{path}\n\ndevice_code: {info.get('device_code')}\n含登录 token: {'是' if info.get('has_user') else '否'}\n\n将此文件复制到虚拟机后，点「导入克隆包」即可模拟同一设备。")
+            app_alert(
+                self,
+                "导出成功",
+                f"已保存到:\n{path}",
+                lines=[
+                    f"device_code: {info.get('device_code')}",
+                    f"含登录 token: {'是' if info.get('has_user') else '否'}",
+                ],
+                note="将此文件复制到虚拟机后，点「导入克隆包」即可模拟同一设备。",
+                kind="success",
+            )
         except Exception as e:
-            QMessageBox.warning(self, "导出失败", str(e))
+            app_alert(self, "导出失败", str(e), kind="error")
 
     def _on_import_bundle(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "导入克隆包", "", "JSON (*.json)")
         if not path:
             return
-        reply = QMessageBox.warning(
+        if not app_confirm(
             self,
             "确认导入",
-            "导入将覆盖本机 device.json / user.json / 激活标记，\n使本机与服务端视为「同一设备」。\n\n用于虚拟机克隆测试。继续？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            "导入将覆盖本机 device.json / user.json / 激活标记，使本机与服务端视为「同一设备」。",
+            lines=["用于虚拟机克隆测试"],
+            note="确定继续导入？",
+            confirm_text="开始导入",
+        ):
             return
         try:
             info = import_bundle(path)
@@ -1524,18 +2244,27 @@ class MainWindow(QMainWindow):
             self._refresh_device_display()
             self._update_auth_ui()
             self._append_log(f"已导入克隆包\n  device_code={info.get('device_code')}\n  用户={info.get('user_email') or '(无)'}\n  导出时间={info.get('exported_at') or '未知'}\n  来源={info.get('source_config_dir')}")
-            QMessageBox.information(self, "导入成功", f"device_code: {info.get('device_code')}\n用户: {info.get('user_email') or '未包含登录会话'}\n\n建议点击「检查设备状态」验证服务端是否认可此设备。")
+            app_alert(
+                self,
+                "导入成功",
+                f"device_code: {info.get('device_code')}",
+                lines=[f"用户: {info.get('user_email') or '未包含登录会话'}"],
+                note="建议点击「检查设备状态」验证服务端是否认可此设备。",
+                kind="success",
+            )
         except Exception as e:
-            QMessageBox.warning(self, "导入失败", str(e))
+            app_alert(self, "导入失败", str(e), kind="error")
 
     def _on_reset_device_code(self) -> None:
-        reply = QMessageBox.warning(
+        if not app_confirm(
             self,
             "确认重置",
-            "将生成新的 device_code，服务端会视为「新设备」。\n当前激活绑定会失效，需重新激活授权码。\n\n继续？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            "将生成新的 device_code，服务端会视为「新设备」。",
+            lines=["当前激活绑定会失效，需重新激活授权码"],
+            note="确定继续重置？",
+            confirm_text="重置",
+            danger=True,
+        ):
             return
         old, new = reset_device_code()
         self._reload_api_client()
@@ -1544,7 +2273,13 @@ class MainWindow(QMainWindow):
         self._refresh_device_display()
         self._update_auth_ui()
         self._append_log(f"已重置 device_code\n  旧: {old or '(无)'}\n  新: {new}")
-        QMessageBox.information(self, "已重置", f"新 device_code:\n{new}\n\n请重新登录并激活授权码（若需测试新设备风控）。")
+        app_alert(
+            self,
+            "已重置",
+            f"新 device_code:\n{new}",
+            note="请重新登录并激活授权码（若需测试新设备风控）。",
+            kind="success",
+        )
 
     def _set_backup_buttons_enabled(self, enabled: bool) -> None:
         self.backup_btn.setEnabled(enabled)
@@ -1631,16 +2366,16 @@ class MainWindow(QMainWindow):
     def _on_restore_conversation(self) -> None:
         filename = self._selected_backup_filename()
         if not filename:
-            QMessageBox.information(self, "提示", "请先在列表中选择要恢复的备份。")
+            app_alert(self, "提示", "请先在列表中选择要恢复的备份。")
             return
-        reply = QMessageBox.warning(
+        if not app_confirm(
             self,
             "确认恢复",
-            f"将把备份「{filename}」覆盖回 Cursor 数据库。\n\n"
-            "恢复前请完全退出 Cursor，当前数据库会自动备份保护。\n\n继续？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            f"将把备份「{filename}」覆盖回 Cursor 数据库。",
+            lines=["恢复前请完全退出 Cursor", "当前数据库会自动备份保护"],
+            note="确定继续恢复？",
+            confirm_text="开始恢复",
+        ):
             return
         self._set_backup_buttons_enabled(False)
         _apply_banner_style(self.backup_status, "progress", f"正在恢复备份「{filename}」，请稍候…")
@@ -1660,20 +2395,20 @@ class MainWindow(QMainWindow):
     def _on_delete_backup(self) -> None:
         filename = self._selected_backup_filename()
         if not filename:
-            QMessageBox.information(self, "提示", "请先在列表中选择要删除的备份。")
+            app_alert(self, "提示", "请先在列表中选择要删除的备份。")
             return
         row = self.backup_table.currentRow()
         size_item = self.backup_table.item(row, 1) if row >= 0 else None
         size_text = size_item.text().strip() if size_item else ""
         size_hint = f"（约 {size_text}）" if size_text else ""
-        reply = QMessageBox.warning(
+        if not app_confirm(
             self,
             "确认删除",
-            f"将永久删除备份「{filename}」{size_hint}。\n\n此操作不可恢复，确定删除？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            f"将永久删除备份「{filename}」{size_hint}。",
+            note="此操作不可恢复，确定删除？",
+            confirm_text="删除",
+            danger=True,
+        ):
             return
         self._set_backup_buttons_enabled(False)
         _apply_banner_style(self.backup_status, "progress", f"正在删除备份「{filename}」…")
@@ -1690,14 +2425,15 @@ class MainWindow(QMainWindow):
         else:
             _apply_banner_style(self.backup_status, "error", f"✗  {msg}")
 
-    def _bootstrap_session(self) -> None:
+    def _bootstrap_session(self, *, defer_sync: bool = False) -> None:
         if self.api.is_logged_in:
             email = self.api.user_info.get("email") or "(未知邮箱)"
             self._append_log(f"已从本地恢复登录会话: {email}")
             if not self.email_input.text().strip():
                 self.email_input.setText(self.api.user_info.get("email", ""))
             self._on_init()
-            self._sync_seamless_auto_switch()
+            if not defer_sync:
+                self._sync_seamless_auto_switch()
         elif has_saved_user_session():
             self._append_log("检测到本地会话文件，但 token 可能已失效，请重新登录")
         if self._device_activated:
@@ -1720,16 +2456,103 @@ class MainWindow(QMainWindow):
         self.status_badge.style().polish(self.status_badge)
         self.redeem_btn.setEnabled(not self._device_activated)
         self._update_header_chips()
+
+    def _default_cursor_hint_path(self) -> str:
+        local = os.environ.get("LOCALAPPDATA") or ""
+        if local:
+            return os.path.join(local, "Programs", "cursor")
+        return r"%LOCALAPPDATA%\Programs\cursor"
+
+    def _load_cursor_path_ui(self) -> None:
+        if not hasattr(self, "cursor_path_input"):
+            return
+        try:
+            from core.cursor_process import load_user_cursor_path
+
+            path = load_user_cursor_path() or ""
+        except Exception:
+            path = ""
+        self.cursor_path_input.setText(path)
+        if not path:
+            self.cursor_path_input.setPlaceholderText(
+                f"例如 {self._default_cursor_hint_path()}"
+            )
+
+    def _on_browse_cursor_path(self) -> None:
+        start = self.cursor_path_input.text().strip() or self._default_cursor_hint_path()
+        if not os.path.isdir(start):
+            start = os.path.expanduser("~")
+        path = QFileDialog.getExistingDirectory(self, "选择 Cursor 安装目录", start)
+        if path:
+            self.cursor_path_input.setText(path)
+
+    def _on_save_cursor_path(self) -> None:
+        path = self.cursor_path_input.text().strip().strip('"')
+        if not path:
+            app_alert(self, "提示", "请填写 Cursor 安装目录", kind="warning")
+            return
+        try:
+            from core.cursor_process import (
+                save_user_cursor_path,
+                validate_user_cursor_path,
+            )
+        except Exception as e:
+            app_alert(self, "保存失败", str(e), kind="error")
+            return
+        if not os.path.isdir(path):
+            app_alert(self, "路径无效", f"目录不存在:\n{path}", kind="warning")
+            return
+        if not validate_user_cursor_path(path):
+            app_alert(
+                self,
+                "路径无效",
+                "该目录下未找到 Cursor 程序文件（workbench）。",
+                lines=[f"请选择安装根目录，Windows 通常为：\n{self._default_cursor_hint_path()}"],
+                kind="warning",
+            )
+            return
+        if not save_user_cursor_path(path):
+            app_alert(self, "保存失败", "无法写入配置文件", kind="error")
+            return
+        self.switcher.invalidate_inject_cache()
+        self._append_log(f"已保存 Cursor 安装目录: {path}")
+        app_alert(self, "已保存", f"Cursor 安装目录已保存：\n{path}", kind="success")
         self._refresh_inject_status()
 
     def _refresh_inject_status(self) -> None:
-        try:
-            injected = self.switcher.is_injected()
-        except Exception:
-            injected = False
+        """后台检测注入；仅使用用户配置或标准路径，不扫盘。"""
+        if self._inject_refreshing:
+            return
+        self._inject_refreshing = True
+        if hasattr(self, "inject_label"):
+            self.inject_label.setText("检测注入状态中…")
+
+        def work() -> None:
+            try:
+                ready = self.switcher.is_cursor_path_ready()
+                injected = self.switcher.is_injected(use_cache=False) if ready else False
+            except Exception:
+                ready, injected = False, False
+            self.inject_status_sig.emit(bool(injected), bool(ready))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot(bool, bool)
+    def _on_inject_status(self, injected: bool, path_ready: bool = True) -> None:
+        self._inject_refreshing = False
+        self._injected_cached = bool(injected) and bool(path_ready)
         if hasattr(self, "inject_label") and hasattr(self, "force_full_cb"):
-            mode = "无感热替换" if injected and not self.force_full_cb.isChecked() else "完整重启"
-            self.inject_label.setText(f"无感注入: {'已开启' if injected else '未开启'}  ·  切号模式: {mode}")
+            if not path_ready:
+                self.inject_label.setText("未找到 Cursor · 请在上方填写安装目录并保存")
+            else:
+                mode = (
+                    "无感热替换"
+                    if injected and not self.force_full_cb.isChecked()
+                    else "完整重启"
+                )
+                self.inject_label.setText(
+                    f"无感注入: {'已开启' if injected else '未开启'}  ·  切号模式: {mode}"
+                )
         self._update_header_chips()
 
     def _apply_init_data(self, raw: dict) -> None:
@@ -1816,15 +2639,32 @@ class MainWindow(QMainWindow):
         badge.setFixedSize(56, 28)
         return self._make_centered_badge_cell(badge)
 
-    def _confirm_global_action(self, title: str, text: str) -> bool:
-        reply = QMessageBox.warning(
+    def _confirm_global_action(
+        self,
+        title: str,
+        text: str,
+        *,
+        confirm_text: str = "确定",
+        danger: bool = False,
+    ) -> bool:
+        chunks = [part.strip() for part in str(text or "").replace("\r\n", "\n").split("\n") if part.strip()]
+        message = chunks[0] if chunks else ""
+        note = ""
+        lines: list[str] = []
+        if len(chunks) > 1 and chunks[-1].endswith("？"):
+            note = chunks[-1]
+            lines = chunks[1:-1]
+        elif len(chunks) > 1:
+            lines = chunks[1:]
+        return app_confirm(
             self,
             title,
-            text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            message,
+            lines=lines or None,
+            note=note,
+            confirm_text=confirm_text,
+            danger=danger,
         )
-        return reply == QMessageBox.StandardButton.Yes
 
     def _update_table_probe_row(self, account_id: str, result: dict) -> None:
         accounts = load_accounts()
@@ -1844,8 +2684,9 @@ class MainWindow(QMainWindow):
         wrap.setObjectName("TableUsageCell")
         wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         lay = QHBoxLayout(wrap)
-        lay.setContentsMargins(8, 0, 8, 0)
-        lay.setSpacing(8)
+        lay.setContentsMargins(12, 0, 12, 0)
+        lay.setSpacing(0)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         value, variant, tip = _usage_bar_info(acc)
         if tip:
@@ -1855,21 +2696,18 @@ class MainWindow(QMainWindow):
             placeholder = QLabel("—")
             placeholder.setObjectName("AccountUsagePlaceholder")
             placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lay.addStretch(1)
             lay.addWidget(placeholder)
-            lay.addStretch(1)
             return wrap
 
         bar = UsageBarWidget(value, variant)
-        lay.addStretch(1)
-        lay.addWidget(bar, 0, Qt.AlignmentFlag.AlignCenter)
-        lay.addStretch(1)
+        lay.addWidget(bar, 1)
         return wrap
 
     def _make_probe_badge(self, acc: dict) -> QWidget:
         probe_status = acc.get("probe_status") or ""
         probe_percent = acc.get("probe_percent")
-        text, obj = classify_for_ui(probe_status, probe_percent)
+        probe_wall = acc.get("probe_wall_percent")
+        text, obj = classify_for_ui(probe_status, probe_percent, probe_wall)
         badge = QLabel(text)
         badge.setObjectName(obj)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1916,6 +2754,25 @@ class MainWindow(QMainWindow):
     def _show_account_detail(self, acc: dict) -> None:
         AccountDetailDialog(acc, self).exec()
 
+    def _populate_table_row(self, row: int, acc: dict) -> None:
+        self.table.setRowHeight(row, 58)
+        email = acc.get("email", "")
+        fetched = _format_fetched_at(acc.get("fetched_at", ""))
+        for col, value in ((0, email), (5, fetched)):
+            item = QTableWidgetItem(value)
+            if col == 0:
+                item.setToolTip(email)
+            elif col == 5:
+                item.setToolTip(fetched)
+            item.setTextAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.table.setItem(row, col, item)
+        self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
+        self.table.setCellWidget(row, 2, self._make_probe_badge(acc))
+        self.table.setCellWidget(row, 3, self._make_usage_cell(acc))
+        self.table.setCellWidget(row, 4, self._make_table_action_buttons(acc))
+
     def _refresh_table(self) -> None:
         if not hasattr(self, "table"):
             return
@@ -1924,51 +2781,68 @@ class MainWindow(QMainWindow):
         self.table.setVisible(bool(accounts))
         self.table.setRowCount(len(accounts))
         for row, acc in enumerate(accounts):
-            self.table.setRowHeight(row, 58)
-            email = acc.get("email", "")
-            fetched = _format_fetched_at(acc.get("fetched_at", ""))
-            for col, value in ((0, email), (5, fetched)):
-                item = QTableWidgetItem(value)
-                if col == 0:
-                    item.setToolTip(email)
-                elif col == 5:
-                    item.setToolTip(fetched)
-                item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-                )
-                self.table.setItem(row, col, item)
-            self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
-            self.table.setCellWidget(row, 2, self._make_probe_badge(acc))
-            self.table.setCellWidget(row, 3, self._make_usage_cell(acc))
-            self.table.setCellWidget(row, 4, self._make_table_action_buttons(acc))
+            self._populate_table_row(row, acc)
         self._update_accounts_stats_chip()
+
+    def _refresh_table_chunked(
+        self,
+        *,
+        on_progress: Callable[[int, int], object] | None = None,
+        on_done: Callable[[], object] | None = None,
+        batch_size: int = 20,
+    ) -> None:
+        if not hasattr(self, "table"):
+            if on_done:
+                on_done()
+            return
+        accounts = load_accounts()
+        total = len(accounts)
+        self.accounts_empty_wrap.setVisible(not accounts)
+        self.table.setVisible(bool(accounts))
+        self.table.setRowCount(total)
+        if total <= 0:
+            self._update_accounts_stats_chip()
+            if on_progress:
+                on_progress(0, 0)
+            if on_done:
+                on_done()
+            return
+
+        state = {'index': 0}
+
+        def tick() -> None:
+            start = state['index']
+            if start >= total:
+                self._update_accounts_stats_chip()
+                if on_done:
+                    on_done()
+                return
+            end = min(start + batch_size, total)
+            for row in range(start, end):
+                self._populate_table_row(row, accounts[row])
+            state['index'] = end
+            if on_progress:
+                on_progress(end, total)
+            QTimer.singleShot(0, tick)
+
+        tick()
 
     def _update_accounts_stats_chip(self) -> None:
         if not hasattr(self, "accounts_stats_chip"):
             return
-        stats = summarize_accounts()
-        total = int(stats.get("total") or 0)
-        if total <= 0:
-            self.accounts_stats_chip.setText("暂无账号")
-            self.accounts_stats_chip.setEnabled(False)
-            return
-        local = stats.get("local") or {}
-        avail = int(local.get("available") or 0)
-        used = int(local.get("used") or 0)
-        self.accounts_stats_chip.setEnabled(True)
-        self.accounts_stats_chip.setText(f"可用 {avail}  ·  已用 {used}")
+        self.accounts_stats_chip.set_stats(summarize_accounts())
 
     def _show_account_stats_dialog(self) -> None:
         stats = summarize_accounts()
         if not stats.get("total"):
-            QMessageBox.information(self, "提示", "账号库为空")
+            app_alert(self, "提示", "账号库为空")
             return
         AccountStatsDialog(stats, self).exec()
 
     def _copy_token(self, acc: dict) -> None:
         token = acc.get("token", "")
         if not token:
-            QMessageBox.warning(self, "提示", "无 Token")
+            app_alert(self, "提示", "无 Token", kind="warning")
             return
         QApplication.clipboard().setText(token)
         self._append_log(f"已复制 Token: {acc.get('email', '')}")
@@ -1998,18 +2872,35 @@ class MainWindow(QMainWindow):
             return
         ids = [aid for aid in account_ids if aid]
         if not ids:
-            QMessageBox.information(self, "提示", "没有可探测的账号")
+            app_alert(self, "提示", "没有可探测的账号")
             return
         self._set_probe_ui_busy(True, len(ids))
-        self._append_log(
-            f"【探测】开始并发探测 {len(ids)} 条账号（{min(PROBE_MAX_WORKERS, len(ids))} 线程，仅 Token 鉴权）…"
-        )
-        self._run_bg(lambda: self.worker.do_probe_accounts(ids))
+        # 单条探测最坏约 20s（双端点超时）；批量按条数放宽，超时后强制收尾 UI
+        watchdog_ms = min(180_000, max(25_000, 20_000 * len(ids)))
+        QTimer.singleShot(watchdog_ms, self._probe_watchdog)
+        try:
+            self._append_log(
+                f"【探测】开始并发探测 {len(ids)} 条账号（{min(PROBE_MAX_WORKERS, len(ids))} 线程，仅 Token 鉴权）…"
+            )
+            self._run_bg(lambda: self.worker.do_probe_accounts(ids))
+        except Exception as e:
+            self._set_probe_ui_busy(False)
+            app_alert(self, "探测失败", str(e), kind="error")
+
+    def _probe_watchdog(self) -> None:
+        if not self._probing:
+            return
+        self._append_log("【探测】等待超时，已恢复界面（后台任务可能仍在进行）")
+        try:
+            self.worker.request_probe_stop()
+        except Exception:
+            pass
+        self._set_probe_ui_busy(False)
 
     def _on_probe_selected(self) -> None:
         rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
         if not rows:
-            QMessageBox.information(self, "提示", "请先选中要探测的账号")
+            app_alert(self, "提示", "请先选中要探测的账号")
             return
         accounts = load_accounts()
         ids = [accounts[r].get("id", "") for r in rows if 0 <= r < len(accounts)]
@@ -2018,7 +2909,7 @@ class MainWindow(QMainWindow):
     def _on_probe_all(self) -> None:
         accounts = load_accounts()
         if not accounts:
-            QMessageBox.information(self, "提示", "没有可探测的账号")
+            app_alert(self, "提示", "没有可探测的账号")
             return
         count = len(accounts)
         if not self._confirm_global_action(
@@ -2026,6 +2917,7 @@ class MainWindow(QMainWindow):
             f"将对全部 {count} 条账号并发探测用量。\n"
             "仅使用各账号自己的 Token，不写入本机设备信息。\n\n"
             "确定继续？",
+            confirm_text="开始探测",
         ):
             return
         ids = [a.get("id", "") for a in accounts]
@@ -2088,10 +2980,10 @@ class MainWindow(QMainWindow):
 
     def _require_ready(self) -> bool:
         if not self.api.is_logged_in:
-            QMessageBox.warning(self, "提示", "请先登录")
+            app_alert(self, "提示", "请先登录", kind="warning")
             return False
         if not self._device_activated:
-            QMessageBox.warning(self, "提示", "本机未激活，请先激活授权码后再操作")
+            app_alert(self, "提示", "本机未激活，请先激活授权码后再操作", kind="warning")
             return False
         return True
 
@@ -2099,7 +2991,7 @@ class MainWindow(QMainWindow):
         email = self.email_input.text().strip()
         password = self.password_input.text()
         if not email or not password:
-            QMessageBox.warning(self, "提示", "请填写邮箱和密码")
+            app_alert(self, "提示", "请填写邮箱和密码", kind="warning")
             return
         self.login_btn.setEnabled(False)
         self._append_log(f"登录: {email}")
@@ -2117,21 +3009,30 @@ class MainWindow(QMainWindow):
             self._sync_seamless_auto_switch()
             self._on_init()
         else:
-            QMessageBox.warning(self, "登录失败", msg)
+            app_alert(self, "登录失败", msg, kind="error")
 
     def _on_redeem(self) -> None:
         if self._device_activated:
-            QMessageBox.information(self, "无需激活", f"本机已激活，请勿重复绑定授权码。\n当前码: {self._activation_code or '(未知)'}")
+            app_alert(
+                self,
+                "无需激活",
+                f"本机已激活，请勿重复绑定授权码。\n当前码: {self._activation_code or '(未知)'}",
+            )
             return
         code = self.redeem_input.text().strip()
         if not code:
-            QMessageBox.warning(self, "提示", "请填写授权码")
+            app_alert(self, "提示", "请填写授权码", kind="warning")
             return
         if not self.api.is_logged_in:
-            QMessageBox.warning(self, "提示", "请先登录")
+            app_alert(self, "提示", "请先登录", kind="warning")
             return
-        reply = QMessageBox.question(self, "确认激活", "每个授权码只能绑定一台机器。\n确认在本机激活？")
-        if reply != QMessageBox.StandardButton.Yes:
+        if not app_confirm(
+            self,
+            "确认激活",
+            "每个授权码只能绑定一台机器。",
+            note="确认在本机激活？",
+            confirm_text="激活",
+        ):
             return
         self.redeem_btn.setEnabled(False)
         self._append_log(f"激活授权码: {code[:4]}***")
@@ -2147,7 +3048,7 @@ class MainWindow(QMainWindow):
             self._on_init()
             self._on_quota()
         else:
-            QMessageBox.warning(self, "激活失败", msg)
+            app_alert(self, "激活失败", msg, kind="error")
 
     def _on_init(self) -> None:
         self.init_btn.setEnabled(False)
@@ -2302,19 +3203,19 @@ class MainWindow(QMainWindow):
 
     def _on_switch_from_pool(self) -> None:
         if self._switch_cooldown_remaining > 0:
-            QMessageBox.information(self, "冷却中", f"切号成功后需等待 {self._switch_cooldown_remaining} 秒才能再次操作，\n用于降低风控触发风险。")
+            app_alert(
+                self,
+                "冷却中",
+                f"切号成功后需等待 {self._switch_cooldown_remaining} 秒才能再次操作。",
+                note="用于降低风控触发风险。",
+                kind="warning",
+            )
             return
         if not self._require_ready() or self._switching:
             return
         force_full = self.force_full_cb.isChecked()
-        mode = "完整重启" if force_full else ("无感热替换" if self.switcher.is_injected() else "完整重启")
-        text = (
-            "将按主程序逻辑从号池取号并登录 Cursor。\n"
-            f"当前模式: {mode}\n"
-            "无感模式需 Cursor 在运行且注入生效；若换号后不可用，请勾选「强制完整重启」再试。\n"
-            f"\n成功后将有 {SWITCH_COOLDOWN_SECONDS} 秒冷却时间。\n继续？"
-        )
-        if QMessageBox.question(self, "确认切号", text) != QMessageBox.StandardButton.Yes:
+        mode = "完整重启" if force_full else ("无感热替换" if self._injected_cached else "完整重启")
+        if SwitchConfirmDialog(mode=mode, cooldown_seconds=SWITCH_COOLDOWN_SECONDS, parent=self).exec() != QDialog.DialogCode.Accepted:
             return
         self._switching = True
         self._switch_from_pool = True
@@ -2330,7 +3231,7 @@ class MainWindow(QMainWindow):
         token = acc.get("token", "")
         refresh = acc.get("refresh_token", "")
         if not email or not token:
-            QMessageBox.warning(self, "提示", "本地账号缺少邮箱或 Token")
+            app_alert(self, "提示", "本地账号缺少邮箱或 Token", kind="warning")
             return
         self._goto_page(PAGE_POOL)
         self._switching = True
@@ -2343,6 +3244,7 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _on_switch_done(self, outcome: SwitchOutcome) -> None:
         self._switching = False
+        self.switcher.invalidate_inject_cache()
         for step in getattr(outcome, "steps", []) or []:
             self._append_log(f"【切号】  → {step}")
         ok = bool(outcome.ok)
@@ -2352,20 +3254,49 @@ class MainWindow(QMainWindow):
         self._refresh_inject_status()
         self._update_switch_pool_btn()
         if ok:
-            if outcome.email:
-                self._append_log(f"切号完成\n\n账号: {outcome.email}")
+            if self._switch_from_pool:
+                data = outcome.account_data or {}
+                email = outcome.email or data.get("email") or ""
+                token = data.get("token") or ""
+                if email and token:
+                    entry = add_account(
+                        email=email,
+                        token=token,
+                        pwd=data.get("pwd") or data.get("password") or "",
+                        refresh_token=data.get("refresh_token") or "",
+                        api_message=outcome.message,
+                        raw=data,
+                    )
+                    mark_account_used(email)
+                    self._append_log(f"【切号】已写入账号库并标记已用: {email}")
+                    self._refresh_table()
+                    aid = entry.get("id", "")
+                    if aid:
+                        self._append_log(f"【探测】切号后自动探测: {email}")
+                        self._probe_single_async(aid)
+                elif email:
+                    if mark_account_used(email):
+                        self._refresh_table()
+            elif outcome.email:
+                self._append_log(f"【切号】当前账号: {outcome.email}")
                 if mark_account_used(outcome.email):
                     self._refresh_table()
-            if self._switch_from_pool:
-                self._start_switch_cooldown(SWITCH_COOLDOWN_SECONDS)
-            QMessageBox.information(self, "切号完成", f"{outcome.message}\n\n账号: {outcome.email or '—'}" + (f"\n\n已启动 {SWITCH_COOLDOWN_SECONDS} 秒冷却，期间无法再次切号。" if self._switch_from_pool else ""))
+            cooldown = SWITCH_COOLDOWN_SECONDS if self._switch_from_pool else 0
+            if cooldown > 0:
+                self._start_switch_cooldown(cooldown)
+            SwitchDoneDialog(
+                email=outcome.email or "",
+                message=outcome.message or "Cursor 已完整重启。",
+                cooldown_seconds=cooldown,
+                parent=self,
+            ).exec()
         else:
-            QMessageBox.warning(self, "切号失败", outcome.message)
+            app_alert(self, "切号失败", outcome.message, kind="error")
 
     def _on_export(self) -> None:
         accounts = load_accounts()
         if not accounts:
-            QMessageBox.information(self, "提示", "账号库为空，无可导出内容")
+            app_alert(self, "提示", "账号库为空，无可导出内容")
             return
         default_name = f"accounts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
         path, _selected = QFileDialog.getSaveFileName(
@@ -2380,15 +3311,16 @@ class MainWindow(QMainWindow):
             fmt, count = export_accounts(path)
             fmt_label = "CSV" if fmt == "csv" else "JSON"
             self._append_log(f"【导出】已导出 {count} 条账号 → {path}（{fmt_label}）")
-            QMessageBox.information(
+            app_alert(
                 self,
                 "导出成功",
-                f"已导出 {count} 条账号到:\n{path}\n\n"
-                f"格式: {fmt_label}\n"
-                "⚠ 文件含 Token 等敏感信息，请勿泄露或上传到公共位置。",
+                f"已导出 {count} 条账号到:\n{path}",
+                lines=[f"格式: {fmt_label}"],
+                note="⚠ 文件含 Token 等敏感信息，请勿泄露或上传到公共位置。",
+                kind="success",
             )
         except Exception as e:
-            QMessageBox.warning(self, "导出失败", str(e))
+            app_alert(self, "导出失败", str(e), kind="error")
 
     def _on_clear_accounts(self) -> None:
         accounts = load_accounts()
@@ -2397,6 +3329,8 @@ class MainWindow(QMainWindow):
         if not self._confirm_global_action(
             "确认清空账号库",
             f"将永久删除本地保存的 {len(accounts)} 条账号及探测记录，此操作不可恢复。\n\n确定清空？",
+            confirm_text="清空",
+            danger=True,
         ):
             return
         clear_accounts()
