@@ -163,8 +163,51 @@ QLabel#InfoBanner {
     color: #1e3a8a;
     border: 1px solid #bfdbfe;
     border-radius: 8px;
-    padding: 10px 12px;
-    font-size: 12px;
+    padding: 12px 14px;
+    font-size: 13px;
+}
+
+QLabel#SuccessBanner {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+QLabel#ErrorBanner {
+    background: #fff1f2;
+    color: #9f1239;
+    border: 1px solid #fecdd3;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+QLabel#ProgressBanner {
+    background: #f8fafc;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+}
+
+QMessageBox {
+    background: #ffffff;
+}
+
+QMessageBox QLabel {
+    color: #172033;
+    font-size: 13px;
+    min-width: 280px;
+}
+
+QMessageBox QPushButton {
+    min-width: 72px;
 }
 
 QFrame#AuthDivider {
@@ -343,6 +386,17 @@ QTextEdit, QTextEdit#DetailRawView {
     padding: 10px;
     font-family: Consolas, "Cascadia Mono", monospace;
     font-size: 12px;
+}
+
+QTextEdit#PoolLogView {
+    background: #0f172a;
+    color: #cbd5e1;
+    border: 1px solid #dbe3ee;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 12px;
+    line-height: 1.45;
 }
 
 QTableWidget#AccountTable {

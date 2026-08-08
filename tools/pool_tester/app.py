@@ -79,6 +79,19 @@ from api.client import ApiClient
 SWITCH_COOLDOWN_SECONDS = 60
 NAV_ITEMS = ["授权登录", "设备克隆", "对话备份", "号池切号", "账号库", "日志"]
 PAGE_POOL = 3
+_POOL_LOG_MARKERS = (
+    "【拉取",
+    "【切号",
+    "下次拉取",
+    "定时拉取",
+    "开始定时",
+    "已停止定时",
+    "号池",
+    "自动换号",
+    "seamless",
+    "额度查询",
+    "剩余额度",
+)
 
 
 def _truncate_text(text: str, max_len: int = 48) -> str:
@@ -106,6 +119,21 @@ def _status_label(status: str) -> tuple[str, str]:
     if s in ("used", "disabled", "bad"):
         return "已用", "StatusBadgeExpired"
     return status or "—", "StatusBadgeDefault"
+
+
+_BANNER_STYLES = {
+    "info": "InfoBanner",
+    "success": "SuccessBanner",
+    "error": "ErrorBanner",
+    "progress": "ProgressBanner",
+}
+
+
+def _apply_banner_style(label: QLabel, variant: str, text: str) -> None:
+    label.setObjectName(_BANNER_STYLES.get(variant, "InfoBanner"))
+    label.setText(text)
+    label.style().unpolish(label)
+    label.style().polish(label)
 
 
 class AccountDetailDialog(QDialog):
@@ -292,6 +320,8 @@ class MainWindow(QMainWindow):
         self._switching = False
         self._switch_cooldown_remaining = 0
         self._switch_from_pool = False
+        self._pending_backup_success = False
+        self._pending_restore_success = False
 
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._on_poll_tick)
@@ -673,6 +703,8 @@ class MainWindow(QMainWindow):
             "备份可在 Cursor 运行时尝试；恢复前请完全退出 Cursor。"
         )
         self.backup_status.setObjectName("InfoBanner")
+        self.backup_status.setWordWrap(True)
+        self.backup_status.setMinimumHeight(44)
         p.addWidget(self.backup_status)
 
         self.backup_table = QTableWidget(0, 4)
@@ -692,6 +724,21 @@ class MainWindow(QMainWindow):
         root.addWidget(panel, 1)
         self.backup_db_path_label.setText(db_path_display())
         return page
+
+    def _interval_field(self, label: str, widget: QWidget, hint: str) -> QWidget:
+        wrap = QWidget()
+        lay = QVBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lbl = QLabel(label)
+        lbl.setObjectName("FieldLabel")
+        lay.addWidget(lbl)
+        lay.addWidget(widget)
+        hint_lbl = QLabel(hint)
+        hint_lbl.setObjectName("HintLabel")
+        hint_lbl.setWordWrap(True)
+        lay.addWidget(hint_lbl)
+        return wrap
 
     def _build_page_pool(self) -> QWidget:
         page = QWidget()
@@ -716,15 +763,18 @@ class MainWindow(QMainWindow):
         self.switch_cooldown_bar = QProgressBar()
         self.switch_cooldown_bar.setFormat("风控冷却 %v / %m 秒")
         self.switch_cooldown_bar.setVisible(False)
-        self.switch_status = QLabel(f"切号成功后强制冷却 {SWITCH_COOLDOWN_SECONDS} 秒。已注入 Cursor 时，429/限流由主程序 seamless 自动换号（与助手一致）。")
+        self.switch_status = QLabel(
+            f"切号成功后强制冷却 {SWITCH_COOLDOWN_SECONDS} 秒。"
+            "已注入 Cursor 时，429/限流由 seamless 自动换号。"
+        )
         self.switch_status.setObjectName("InfoBanner")
+        self.switch_status.setWordWrap(True)
         sp.addWidget(title)
         sp.addWidget(self.inject_label)
         sp.addWidget(self.force_full_cb)
         sp.addWidget(self.switch_pool_btn)
         sp.addWidget(self.switch_cooldown_bar)
         sp.addWidget(self.switch_status)
-        sp.addStretch(1)
 
         fetch_panel = self._panel()
         fp = fetch_panel.layout()
@@ -733,57 +783,43 @@ class MainWindow(QMainWindow):
 
         interval_card = QFrame()
         interval_card.setObjectName("IntervalConfigCard")
-        interval_lay = QGridLayout(interval_card)
+        interval_lay = QVBoxLayout(interval_card)
         interval_lay.setContentsMargins(14, 12, 14, 12)
-        interval_lay.setHorizontalSpacing(14)
-        interval_lay.setVerticalSpacing(10)
+        interval_lay.setSpacing(12)
 
         interval_title = QLabel("定时配置")
         interval_title.setObjectName("IntervalConfigTitle")
-        interval_lay.addWidget(interval_title, 0, 0, 1, 2)
+        interval_lay.addWidget(interval_title)
 
-        base_lbl = QLabel("基础间隔")
-        base_lbl.setObjectName("FieldLabel")
         self.interval_spin = QSpinBox()
         self.interval_spin.setObjectName("IntervalSpinBox")
         self.interval_spin.setRange(5, 3600)
         self.interval_spin.setSuffix(" 秒")
         self.interval_spin.setValue(60)
-        self.interval_spin.setMinimumWidth(120)
+        self.interval_spin.setMinimumWidth(140)
         self.interval_spin.setFixedHeight(38)
-        base_hint = QLabel("两次定时拉取之间的最短等待时间")
-        base_hint.setObjectName("HintLabel")
 
-        jitter_lbl = QLabel("随机抖动")
-        jitter_lbl.setObjectName("FieldLabel")
         self.interval_jitter_spin = QSpinBox()
         self.interval_jitter_spin.setObjectName("IntervalSpinBox")
         self.interval_jitter_spin.setRange(0, 600)
         self.interval_jitter_spin.setSuffix(" 秒")
         self.interval_jitter_spin.setValue(0)
-        self.interval_jitter_spin.setMinimumWidth(120)
+        self.interval_jitter_spin.setMinimumWidth(140)
         self.interval_jitter_spin.setFixedHeight(38)
-        self.interval_jitter_spin.setToolTip("在基础间隔上额外随机等待 0~N 秒，避免固定节奏被判定频繁")
-        jitter_hint = QLabel("每次在基础间隔上再随机增加 0~N 秒")
-        jitter_hint.setObjectName("HintLabel")
+        self.interval_jitter_spin.setToolTip("在基础间隔上额外随机等待 0~N 秒（N 为上限，每次随机，非固定值）")
 
-        interval_lay.addWidget(base_lbl, 1, 0, Qt.AlignmentFlag.AlignTop)
-        base_col = QVBoxLayout()
-        base_col.setContentsMargins(0, 0, 0, 0)
-        base_col.setSpacing(4)
-        base_col.addWidget(self.interval_spin)
-        base_col.addWidget(base_hint)
-        interval_lay.addLayout(base_col, 1, 1)
-
-        interval_lay.addWidget(jitter_lbl, 2, 0, Qt.AlignmentFlag.AlignTop)
-        jitter_col = QVBoxLayout()
-        jitter_col.setContentsMargins(0, 0, 0, 0)
-        jitter_col.setSpacing(4)
-        jitter_col.addWidget(self.interval_jitter_spin)
-        jitter_col.addWidget(jitter_hint)
-        interval_lay.addLayout(jitter_col, 2, 1)
-
-        interval_lay.setColumnStretch(1, 1)
+        interval_lay.addWidget(self._interval_field(
+            "基础间隔",
+            self.interval_spin,
+            "两次定时拉取之间的最短等待时间。",
+        ))
+        interval_lay.addWidget(self._interval_field(
+            "随机上限",
+            self.interval_jitter_spin,
+            "每次在基础间隔上再随机增加 0~N 秒（N 为上限，例如设 20 则每次随机 0~20 秒）。",
+        ))
+        self.interval_spin.valueChanged.connect(lambda _=None: self._save_settings())
+        self.interval_jitter_spin.valueChanged.connect(lambda _=None: self._save_settings())
 
         self.force_new_cb = QCheckBox("force_new（强制新号）")
         self.quota_label = QLabel("剩余额度: —")
@@ -801,8 +837,12 @@ class MainWindow(QMainWindow):
         self.fetch_progress = QProgressBar()
         self.fetch_progress.setRange(0, 0)
         self.fetch_progress.setVisible(False)
-        self.fetch_status = QLabel("定时拉取仅保存到账号库，不登录 Cursor。Cursor 内 429 自动换号走 seamless_server（需已注入）。")
+        self.fetch_status = QLabel(
+            "定时拉取仅保存到账号库，不登录 Cursor。"
+            "Cursor 内 429 自动换号走 seamless_server（需已注入）。"
+        )
         self.fetch_status.setObjectName("InfoBanner")
+        self.fetch_status.setWordWrap(True)
         fp.addWidget(title2)
         fp.addWidget(interval_card)
         fp.addWidget(self.force_new_cb)
@@ -810,11 +850,28 @@ class MainWindow(QMainWindow):
         fp.addLayout(btns)
         fp.addWidget(self.fetch_progress)
         fp.addWidget(self.fetch_status)
-        fp.addStretch(1)
 
         split.addWidget(switch_panel, 1)
         split.addWidget(fetch_panel, 1)
-        root.addLayout(split, 1)
+        root.addLayout(split, 2)
+
+        log_head = QHBoxLayout()
+        log_title = QLabel("运行日志")
+        log_title.setObjectName("AuthSectionTitle")
+        clear_pool_log_btn = QPushButton("清空")
+        clear_pool_log_btn.clicked.connect(self._on_clear_pool_log)
+        log_head.addWidget(log_title)
+        log_head.addStretch(1)
+        log_head.addWidget(clear_pool_log_btn)
+        root.addLayout(log_head)
+
+        self.pool_log_view = QTextEdit()
+        self.pool_log_view.setObjectName("PoolLogView")
+        self.pool_log_view.setReadOnly(True)
+        self.pool_log_view.setMinimumHeight(140)
+        self.pool_log_view.setFont(QFont("Consolas", 10))
+        self.pool_log_view.setPlaceholderText("拉取、切号、定时任务日志将显示在这里…")
+        root.addWidget(self.pool_log_view, 1)
         return page
 
     def _build_page_accounts(self) -> QWidget:
@@ -904,8 +961,16 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _append_log(self, text: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
-        self.log_view.append(f"[{ts}] {text}")
+        line = f"[{ts}] {text}"
+        self.log_view.append(line)
         self.log_view.ensureCursorVisible()
+        if hasattr(self, "pool_log_view") and any(marker in text for marker in _POOL_LOG_MARKERS):
+            self.pool_log_view.append(line)
+            self.pool_log_view.ensureCursorVisible()
+
+    def _on_clear_pool_log(self) -> None:
+        self.pool_log_view.clear()
+        self._append_log("号池页日志已清空")
 
     def _log_json(self, raw: dict) -> None:
         if self.verbose_log_cb.isChecked():
@@ -1004,15 +1069,43 @@ class MainWindow(QMainWindow):
                 if key == "filename":
                     item.setData(Qt.ItemDataRole.UserRole, row_data.get("filename", ""))
                 self.backup_table.setItem(row, col, item)
+        if self._pending_backup_success:
+            self._pending_backup_success = False
+            latest = rows[0] if rows else {}
+            ts = str(latest.get("created_at") or "").replace("T", " ")[:19]
+            size = latest.get("size_human") or ""
+            ver = latest.get("cursor_version") or ""
+            lines = ["✓  备份成功，对话历史已保存到本机"]
+            meta = "  ·  ".join(x for x in (ts, size, ver) if x and x != "—")
+            if meta:
+                lines.append(meta)
+            _apply_banner_style(self.backup_status, "success", "\n".join(lines))
+            return
+        if self._pending_restore_success:
+            self._pending_restore_success = False
+            _apply_banner_style(
+                self.backup_status,
+                "success",
+                "✓  恢复成功，请重新打开 Cursor 查看对话历史",
+            )
+            return
         if not rows:
-            self.backup_status.setText("暂无备份。点击「备份全部对话」创建第一份备份。")
+            _apply_banner_style(
+                self.backup_status,
+                "info",
+                "暂无备份。点击「备份全部对话」创建第一份备份。",
+            )
         else:
-            self.backup_status.setText(f"共 {len(rows)} 份备份。恢复前请完全退出 Cursor。")
+            _apply_banner_style(
+                self.backup_status,
+                "info",
+                f"共 {len(rows)} 份备份。恢复前请完全退出 Cursor。",
+            )
 
     def _on_backup_conversations(self) -> None:
         self.backup_btn.setEnabled(False)
         self.restore_btn.setEnabled(False)
-        self.backup_status.setText("正在备份 Cursor 对话数据库…")
+        _apply_banner_style(self.backup_status, "progress", "正在备份 Cursor 对话数据库，请稍候…")
         self._append_log("开始备份 Cursor state.vscdb …")
         self._run_bg(self.worker.do_backup)
 
@@ -1022,12 +1115,10 @@ class MainWindow(QMainWindow):
         self.restore_btn.setEnabled(True)
         self._append_log(f"对话备份 {'成功' if ok else '失败'}: {msg}")
         if ok:
-            self.backup_status.setText(msg)
-            QMessageBox.information(self, "备份成功", msg)
+            self._pending_backup_success = True
             self._refresh_backup_list()
         else:
-            self.backup_status.setText(msg)
-            QMessageBox.warning(self, "备份失败", msg)
+            _apply_banner_style(self.backup_status, "error", f"✗  备份失败：{msg}")
 
     def _on_restore_conversation(self) -> None:
         row = self.backup_table.currentRow()
@@ -1050,7 +1141,7 @@ class MainWindow(QMainWindow):
             return
         self.backup_btn.setEnabled(False)
         self.restore_btn.setEnabled(False)
-        self.backup_status.setText(f"正在恢复: {filename} …")
+        _apply_banner_style(self.backup_status, "progress", f"正在恢复备份「{filename}」，请稍候…")
         self._append_log(f"开始恢复对话备份: {filename}")
         self._run_bg(lambda: self.worker.do_restore(filename))
 
@@ -1059,11 +1150,11 @@ class MainWindow(QMainWindow):
         self.backup_btn.setEnabled(True)
         self.restore_btn.setEnabled(True)
         self._append_log(f"对话恢复 {'成功' if ok else '失败'}: {msg}")
-        self.backup_status.setText(msg)
         if ok:
-            QMessageBox.information(self, "恢复成功", f"{msg}\n\n请重新打开 Cursor 查看对话历史。")
+            self._pending_restore_success = True
+            self._refresh_backup_list()
         else:
-            QMessageBox.warning(self, "恢复失败", msg)
+            _apply_banner_style(self.backup_status, "error", f"✗  恢复失败：{msg}")
 
     def _bootstrap_session(self) -> None:
         if self.api.is_logged_in:
@@ -1128,8 +1219,12 @@ class MainWindow(QMainWindow):
         self.remember_cb.setChecked(bool(cfg.get("remember")))
         if cfg.get("email"):
             self._set_email_field(cfg.get("email", ""))
+        self.interval_spin.blockSignals(True)
+        self.interval_jitter_spin.blockSignals(True)
         self.interval_spin.setValue(int(cfg.get("interval", 60) or 60))
         self.interval_jitter_spin.setValue(int(cfg.get("interval_jitter", 0) or 0))
+        self.interval_spin.blockSignals(False)
+        self.interval_jitter_spin.blockSignals(False)
         self.force_new_cb.setChecked(bool(cfg.get("force_new", False)))
         self.force_full_cb.setChecked(bool(cfg.get("force_full", False)))
         self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
@@ -1323,8 +1418,12 @@ class MainWindow(QMainWindow):
         if not self._poll_running:
             return
         wait, base, jitter = self._poll_wait_seconds()
+        jmax = self.interval_jitter_spin.value()
         self._poll_timer.start(wait * 1000)
-        extra = f" + 随机 {jitter}s" if jitter else ""
+        if jitter > 0:
+            extra = f" + 随机 {jitter}s（本次抽取，上限 {jmax}s）"
+        else:
+            extra = f"（随机上限 {jmax}s，本次未加）" if jmax > 0 else ""
         self._append_log(f"下次拉取: {wait}s 后（基础 {base}s{extra}）")
 
     def _on_fetch_once(self) -> None:
@@ -1342,7 +1441,12 @@ class MainWindow(QMainWindow):
             return
         self._poll_running = True
         self.poll_btn.setText("停止拉取")
-        self._append_log(f"开始定时拉取，基础间隔 {self.interval_spin.value()}s，随机 +0~{self.interval_jitter_spin.value()}s（仅保存，不自动切号）")
+        self._save_settings()
+        jmax = self.interval_jitter_spin.value()
+        jitter_desc = f"随机 0~{jmax}s" if jmax > 0 else "无随机抖动"
+        self._append_log(
+            f"开始定时拉取，基础间隔 {self.interval_spin.value()}s，{jitter_desc}（仅保存，不自动切号）"
+        )
         self._do_fetch()
 
     def _on_poll_tick(self) -> None:
