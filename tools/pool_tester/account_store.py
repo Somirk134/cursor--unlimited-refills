@@ -95,7 +95,8 @@ def add_account(
     for i, old in enumerate(accounts):
         if old.get('email') == email:
             entry['id'] = old.get('id', entry['id'])
-            entry['status'] = old.get('status', 'available')
+            entry['status'] = 'available'
+            entry.pop('used_at', None)
             _clear_probe_fields(entry)
             accounts[i] = entry
             save_accounts(accounts)

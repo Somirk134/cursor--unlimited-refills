@@ -778,34 +778,35 @@ def _uninstall_macos(clean_data: bool) -> tuple[bool, str]:
         except Exception:
             continue
     data_dirs = [os.path.join(home, 'Library/Application Support/Cursor'), os.path.join(home, 'Library/Application Support/Caches/cursor-updater'), os.path.join(home, 'Library/Caches/Cursor'), os.path.join(home, 'Library/Caches/com.cursor.Cursor'), os.path.join(home, 'Library/Caches/com.cursor.Cursor.ShipIt'), os.path.join(home, 'Library/HTTPStorages/com.cursor.Cursor'), os.path.join(home, 'Library/Logs/Cursor'), os.path.join(home, 'Library/Preferences/com.cursor.Cursor.plist'), os.path.join(home, 'Library/Saved Application State/com.cursor.Cursor.savedState'), os.path.join(home, '.cursor'), os.path.join(home, '.cursor-server')]
-    for pattern in _glob.glob(os.path.join(home, 'Library/Preferences/com.cursor*')):
-        if pattern not in data_dirs:
-            data_dirs.append(pattern)
-    for pattern in _glob.glob(os.path.join(home, 'Library/Preferences/com.todesktop.*cursor*')):
-        if pattern not in data_dirs:
-            data_dirs.append(pattern)
-    for pattern in _glob.glob(os.path.join(home, '.cursor*')):
-        if pattern not in data_dirs:
-            data_dirs.append(pattern)
-    for d in data_dirs:
-        try:
-            if os.path.islink(d):
-                os.remove(d)
-                removed.append(d)
-            else:
-                if os.path.isdir(d):
-                    shutil.rmtree(d)
+    if clean_data:
+        for pattern in _glob.glob(os.path.join(home, 'Library/Preferences/com.cursor*')):
+            if pattern not in data_dirs:
+                data_dirs.append(pattern)
+        for pattern in _glob.glob(os.path.join(home, 'Library/Preferences/com.todesktop.*cursor*')):
+            if pattern not in data_dirs:
+                data_dirs.append(pattern)
+        for pattern in _glob.glob(os.path.join(home, '.cursor*')):
+            if pattern not in data_dirs:
+                data_dirs.append(pattern)
+        for d in data_dirs:
+            try:
+                if os.path.islink(d):
+                    os.remove(d)
                     removed.append(d)
                 else:
-                    if os.path.isfile(d):
-                        os.remove(d)
+                    if os.path.isdir(d):
+                        shutil.rmtree(d)
                         removed.append(d)
+                    else:
+                        if os.path.isfile(d):
+                            os.remove(d)
+                            removed.append(d)
+            except Exception:
+                continue
+        try:
+            subprocess.run(['security', 'delete-generic-password', '-s', 'Cursor Safe Storage'], capture_output=True, timeout=5)
         except Exception:
-            continue
-    try:
-        subprocess.run(['security', 'delete-generic-password', '-s', 'Cursor Safe Storage'], capture_output=True, timeout=5)
-    except Exception:
-        pass
+            pass
     try:
         subprocess.run(['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', '-kill', '-r', '-domain', 'local', '-domain', 'system', '-domain', 'user'], capture_output=True, timeout=15)
     except Exception:
@@ -883,23 +884,24 @@ def _uninstall_windows(clean_data: bool) -> tuple[bool, str]:
                     if not os.path.isdir(actual_install_dir):
                         removed.append(actual_install_dir)
     data_dirs = [os.path.join(roaming, 'Cursor'), os.path.join(appdata, 'Cursor'), os.path.join(appdata, 'cursor-updater'), os.path.join(userprofile, '.cursor'), os.path.join(userprofile, '.cursor-server')]
-    for pattern in _glob.glob(os.path.join(appdata, 'Cursor*')):
-        if os.path.isdir(pattern) and pattern not in data_dirs:
-                data_dirs.append(pattern)
-    for pattern in _glob.glob(os.path.join(userprofile, '.cursor*')):
-        if os.path.isdir(pattern) and pattern not in data_dirs:
-                data_dirs.append(pattern)
-    for d in data_dirs:
-        try:
-            if os.path.isdir(d):
-                shutil.rmtree(d, ignore_errors=True)
-                removed.append(d)
-            else:
-                if os.path.isfile(d):
-                    os.remove(d)
+    if clean_data:
+        for pattern in _glob.glob(os.path.join(appdata, 'Cursor*')):
+            if os.path.isdir(pattern) and pattern not in data_dirs:
+                    data_dirs.append(pattern)
+        for pattern in _glob.glob(os.path.join(userprofile, '.cursor*')):
+            if os.path.isdir(pattern) and pattern not in data_dirs:
+                    data_dirs.append(pattern)
+        for d in data_dirs:
+            try:
+                if os.path.isdir(d):
+                    shutil.rmtree(d, ignore_errors=True)
                     removed.append(d)
-        except Exception:
-            continue
+                else:
+                    if os.path.isfile(d):
+                        os.remove(d)
+                        removed.append(d)
+            except Exception:
+                continue
     shortcut_dirs = [os.path.join(userprofile, 'Desktop'), os.path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), os.path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Cursor')]
     for shortcut_dir in shortcut_dirs:
         if not os.path.isdir(shortcut_dir):
@@ -998,20 +1000,21 @@ def _uninstall_linux(clean_data: bool) -> tuple[bool, str]:
     except Exception:
         pass
     data_dirs = [os.path.join(home, '.config/Cursor'), os.path.join(home, '.config/cursor-updater'), os.path.join(home, '.cache/Cursor'), os.path.join(home, '.local/share/Cursor'), os.path.join(home, '.cursor'), os.path.join(home, '.cursor-server')]
-    for pattern in _glob.glob(os.path.join(home, '.cursor*')):
-        if pattern not in data_dirs:
-            data_dirs.append(pattern)
-    for d in data_dirs:
-        try:
-            if os.path.isdir(d):
-                shutil.rmtree(d, ignore_errors=True)
-                removed.append(d)
-            else:
-                if os.path.isfile(d):
-                    os.remove(d)
+    if clean_data:
+        for pattern in _glob.glob(os.path.join(home, '.cursor*')):
+            if pattern not in data_dirs:
+                data_dirs.append(pattern)
+        for d in data_dirs:
+            try:
+                if os.path.isdir(d):
+                    shutil.rmtree(d, ignore_errors=True)
                     removed.append(d)
-        except Exception:
-            continue
+                else:
+                    if os.path.isfile(d):
+                        os.remove(d)
+                        removed.append(d)
+            except Exception:
+                continue
     desktop_dirs = [os.path.join(home, '.local/share/applications'), '/usr/share/applications']
     for dd in desktop_dirs:
         if not os.path.isdir(dd):

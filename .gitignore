@@ -29,6 +29,5 @@ out.log
 Thumbs.db
 .DS_Store
 
-# PyInstaller / reverse-eng artifacts
-*.spec
-*_extracted/
+# Pool tester — local account/config data (contains tokens)
+tools/pool_tester/data/*.json

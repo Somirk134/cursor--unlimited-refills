@@ -543,8 +543,7 @@ class ApiWorker(QObject):
     def do_probe_accounts(self, account_ids: list[str]) -> None:
         if not self._probe_lock.acquire(blocking=False):
             self.log.emit("【探测】另有探测任务进行中，已跳过")
-            if len(account_ids) > 1:
-                self.probe_batch_done.emit(False, "另有探测任务进行中")
+            self.probe_batch_done.emit(False, "另有探测任务进行中")
             return
         self._probe_stop = False
         try:
@@ -714,9 +713,11 @@ class MainWindow(QMainWindow):
 
     def _start_seamless_server(self) -> None:
         try:
-            port = wire_seamless_server(self.api, self._emit_auto_switched)
-            if port:
-                self._append_log(f"[pool_tester] seamless_server: {port}")
+            err = wire_seamless_server(self.api, self._emit_auto_switched)
+            if err:
+                self._append_log(f"[pool_tester] seamless_server start failed: {err}")
+            else:
+                self._append_log("[pool_tester] seamless_server started")
         except Exception as e:
             self._append_log(f"[pool_tester] seamless_server start failed: {e}")
 
@@ -1780,10 +1781,9 @@ class MainWindow(QMainWindow):
             self._start_probe_schedule()
 
     def _save_settings(self) -> None:
-        cfg = {
-            "remember": self.remember_cb.isChecked(),
-            "email": self.email_input.text().strip() if self.remember_cb.isChecked() else "",
-        }
+        cfg = load_config()
+        cfg["remember"] = self.remember_cb.isChecked()
+        cfg["email"] = self.email_input.text().strip() if self.remember_cb.isChecked() else ""
         if hasattr(self, "interval_spin"):
             cfg["interval"] = self.interval_spin.value()
             cfg["interval_jitter"] = self.interval_jitter_spin.value()
@@ -2034,6 +2034,7 @@ class MainWindow(QMainWindow):
     def _probe_single_async(self, account_id: str) -> None:
         if not account_id or self._probing:
             return
+        self._set_probe_ui_busy(True, 1)
         self._run_bg(lambda: self.worker.do_probe_accounts([account_id]))
 
     @Slot(int, int, str)

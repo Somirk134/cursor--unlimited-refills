@@ -38,8 +38,6 @@ def wire_seamless_server(api: ApiClient, on_switch: Callable[[str], None] | None
 def sync_seamless_config(api: ApiClient, log: LogFn | None = None) -> None:
     """同步服务端自动换号开关、用量阈值等配置。"""
     from core.seamless_server import (
-        is_auto_switch_server_allowed,
-        set_auto_switch_enabled,
         set_auto_switch_server_allowed,
         set_seamless_disabled,
         set_usage_limit_pct,
@@ -78,8 +76,8 @@ def sync_seamless_config(api: ApiClient, log: LogFn | None = None) -> None:
     except Exception:
         pass
 
-    if allowed:
-        set_auto_switch_enabled(True)
+    # 尊重用户本地偏好（由 wire_seamless_server → load_auto_switch_pref 已加载），
+    # 仅同步服务端总开关，不强制 set_auto_switch_enabled(True)。
 
     if log:
         state = '开启' if allowed and seamless_on else '受限'
