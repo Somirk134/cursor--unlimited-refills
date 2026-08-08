@@ -19,8 +19,8 @@ for _path in (CURRENT_DIR, SRC_DIR):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtCore import QObject, Qt, QRectF, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -53,7 +53,7 @@ from account_store import (
     add_account,
     clear_accounts,
     delete_account,
-    export_csv,
+    export_accounts,
     get_account_by_id,
     get_accounts_needing_probe,
     load_accounts,
@@ -61,8 +61,10 @@ from account_store import (
     load_config,
     mark_account_used,
     save_config,
+    summarize_accounts,
+    update_status,
     update_auth_state_from_init,
-    update_probe_result,
+    update_probe_results_batch,
 )
 from account_probe_bridge import PROBE_MAX_WORKERS, classify_for_ui, probe_accounts_batch
 from auth_state import has_saved_user_session, save_local_activated_flag
@@ -126,6 +128,80 @@ def _status_label(status: str) -> tuple[str, str]:
         return "已用", "StatusBadgeUsed"
     return status or "—", "StatusBadgeDefault"
 
+
+def _usage_bar_info(account: dict) -> tuple[int | None, str, str]:
+    """返回 (用量百分比 0-100 或 None, 进度条配色 ok/warn/full, tooltip)。"""
+    probe_status = str(account.get("probe_status") or "").lower()
+    pct = account.get("probe_percent")
+    msg = str(account.get("probe_message") or "")
+    if isinstance(pct, (int, float)):
+        value = max(0, min(100, int(round(float(pct)))))
+        tip = msg or f"用量 {value}%"
+        if probe_status == "limited" or value >= 100:
+            return value, "full", tip
+        if value >= 80:
+            return value, "warn", tip
+        return value, "ok", tip
+    if probe_status == "expired":
+        return None, "", msg or "Token 已过期"
+    if probe_status in ("throttled", "network_error"):
+        return None, "", msg or "探测未确定"
+    api_msg = str(account.get("api_message") or "")
+    return None, "", msg or api_msg or "尚未探测"
+
+
+class UsageBarWidget(QWidget):
+    """胶囊用量条 — 轨道与填充均为完整圆角胶囊，百分比居中。"""
+
+    _PALETTES = {
+        "ok": ("#22c55e", "#e8edf3", "#ffffff", "#475569"),
+        "warn": ("#f97316", "#ffedd5", "#ffffff", "#9a3412"),
+        "full": ("#ef4444", "#fee2e2", "#ffffff", "#991b1b"),
+    }
+
+    def __init__(self, value: int, variant: str = "ok", parent=None):
+        super().__init__(parent)
+        self._value = max(0, min(100, int(value)))
+        self._variant = variant if variant in self._PALETTES else "ok"
+        self.setFixedSize(120, 22)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, _event) -> None:
+        fill_c, track_c, text_on_fill, text_on_track = self._PALETTES[self._variant]
+        w, h = self.width(), self.height()
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        radius = rect.height() / 2.0
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        pill = QPainterPath()
+        pill.addRoundedRect(rect, radius, radius)
+
+        painter.setBrush(QColor(track_c))
+        painter.drawPath(pill)
+
+        if self._value > 0:
+            fill_w = rect.width() * self._value / 100.0
+            if fill_w > 0:
+                clip = QPainterPath()
+                clip.addRect(rect.x(), rect.y(), fill_w, rect.height())
+                painter.setClipPath(clip)
+                painter.setBrush(QColor(fill_c))
+                painter.drawPath(pill)
+                painter.setClipping(False)
+
+        painter.setPen(QColor(text_on_fill if self._value >= 52 else text_on_track))
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(
+            rect,
+            int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+            f"{self._value}%",
+        )
 
 _BANNER_STYLES = {
     "info": "InfoBanner",
@@ -213,6 +289,154 @@ class AccountDetailDialog(QDialog):
 
     def _copy(self, text: str) -> None:
         QApplication.clipboard().setText(text or "")
+
+
+def _stats_metric_card(
+    value: str,
+    label: str,
+    hint: str = "",
+    *,
+    value_object: str = "StatsMetricValue",
+) -> QFrame:
+    card = QFrame()
+    card.setObjectName("StatsMetricCard")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(14, 12, 14, 12)
+    lay.setSpacing(4)
+    val = QLabel(str(value))
+    val.setObjectName(value_object)
+    val.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    lbl = QLabel(label)
+    lbl.setObjectName("StatsMetricLabel")
+    lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    lay.addWidget(val)
+    lay.addWidget(lbl)
+    if hint:
+        tip = QLabel(hint)
+        tip.setObjectName("StatsMetricHint")
+        tip.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+    return card
+
+
+class AccountStatsDialog(QDialog):
+    """账号库统计详情弹窗。"""
+
+    def __init__(self, stats: dict, parent=None):
+        super().__init__(parent)
+        self.setObjectName("AccountStatsDialog")
+        self.setWindowTitle("账号库统计")
+        self.setMinimumWidth(560)
+        self.setMaximumWidth(640)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
+
+        title = QLabel("账号库统计")
+        title.setObjectName("StatsDialogTitle")
+        root.addWidget(title)
+
+        total = int(stats.get("total") or 0)
+        last_probed = _format_fetched_at(stats.get("last_probed_at") or "")
+        probe_hint = f"最近探测: {last_probed}" if last_probed != "—" else "尚无探测记录"
+        subtitle = QLabel(f"共 {total} 条账号 · {probe_hint}")
+        subtitle.setObjectName("StatsDialogSubtitle")
+        root.addWidget(subtitle)
+
+        local = stats.get("local") or {}
+        probe = stats.get("probe") or {}
+        combo = stats.get("combo") or {}
+
+        root.addWidget(self._section_title("本地状态"))
+        local_row = QHBoxLayout()
+        local_row.setSpacing(10)
+        for value, label in (
+            (local.get("available", 0), "可用"),
+            (local.get("used", 0), "已用"),
+            (total, "合计"),
+        ):
+            local_row.addWidget(_stats_metric_card(value, label), 1)
+        root.addLayout(local_row)
+
+        root.addWidget(self._section_title("探测状态"))
+        probe_grid = QGridLayout()
+        probe_grid.setHorizontalSpacing(10)
+        probe_grid.setVerticalSpacing(10)
+        probe_items = [
+            (probe.get("ok", 0), "可用", "StatsMetricValueOk", "用量正常"),
+            (probe.get("warn", 0), "将满", "StatsMetricValueWarn", "用量 ≥ 80%"),
+            (probe.get("limited", 0), "已满", "StatsMetricValueWarn", "额度用尽"),
+            (probe.get("expired", 0), "过期", "StatsMetricValueWarn", "Token 失效"),
+            (probe.get("unprobed", 0), "未探测", "StatsMetricValueMuted", "尚未探测"),
+            (probe.get("unknown", 0), "未确定", "StatsMetricValueMuted", "限流或网络"),
+        ]
+        for idx, (value, label, obj, hint) in enumerate(probe_items):
+            probe_grid.addWidget(
+                _stats_metric_card(str(value), label, hint, value_object=obj),
+                idx // 3,
+                idx % 3,
+            )
+        root.addLayout(probe_grid)
+
+        root.addWidget(self._section_title("综合研判"))
+        combo_row = QHBoxLayout()
+        combo_row.setSpacing(10)
+        combo_row.addWidget(
+            _stats_metric_card(
+                combo.get("ready", 0),
+                "推荐切换",
+                "本地可用且探测正常",
+                value_object="StatsMetricValueOk",
+            ),
+            1,
+        )
+        combo_row.addWidget(
+            _stats_metric_card(
+                combo.get("warn", 0),
+                "将满预警",
+                "本地可用但用量偏高",
+                value_object="StatsMetricValueWarn",
+            ),
+            1,
+        )
+        root.addLayout(combo_row)
+
+        combo_row2 = QHBoxLayout()
+        combo_row2.setSpacing(10)
+        combo_row2.addWidget(
+            _stats_metric_card(
+                combo.get("full_but_available", 0),
+                "可用但已满",
+                "本地未标已用，探测已满",
+            ),
+            1,
+        )
+        combo_row2.addWidget(
+            _stats_metric_card(
+                combo.get("unprobed_available", 0),
+                "待探测",
+                "本地可用，尚未探测",
+                value_object="StatsMetricValueMuted",
+            ),
+            1,
+        )
+        root.addLayout(combo_row2)
+
+        close_btn = QPushButton("关闭")
+        close_btn.setObjectName("PrimaryBtn")
+        close_btn.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        root.addLayout(btn_row)
+
+    @staticmethod
+    def _section_title(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("StatsSectionTitle")
+        return lbl
 
 
 class ApiWorker(QObject):
@@ -329,9 +553,11 @@ class ApiWorker(QObject):
                 email = result.get("email") or ""
                 self.probe_progress.emit(done, total, email)
 
+            pending_updates: list[tuple[str, dict]] = []
+
             def on_each(result: dict, acc: dict) -> None:
                 aid = acc.get("id", "")
-                update_probe_result(aid, result)
+                pending_updates.append((aid, result))
                 self.probe_item_done.emit(aid, result)
                 email = result.get("email") or acc.get("email") or ""
                 status = result.get("probe_status") or ""
@@ -344,6 +570,10 @@ class ApiWorker(QObject):
                 on_each=on_each,
                 should_stop=lambda: self._probe_stop,
             )
+            saved = update_probe_results_batch(pending_updates)
+            if saved and saved < len(pending_updates):
+                skipped = len(pending_updates) - saved
+                self.log.emit(f"【探测】{skipped} 条因限流/网络未写入（保留上次结果）")
             if aborted:
                 self.probe_batch_done.emit(True, "探测已中止")
             elif self._probe_stop:
@@ -403,9 +633,41 @@ class MainWindow(QMainWindow):
         self._load_settings()
         self._refresh_device_display()
         self._update_auth_ui()
-        self._refresh_table()
+
+    def _splash_ping(self, message: str) -> None:
+        splash = getattr(self, '_startup_splash', None)
+        app = getattr(self, '_startup_app', None)
+        if splash is not None:
+            splash.set_message(message)
+        if app is not None:
+            app.processEvents()
+
+    def _deferred_startup(self) -> None:
+        try:
+            self._splash_ping('正在加载号池页面…')
+            self._ensure_page(3)
+            self._splash_ping('正在加载账号库…')
+            self._ensure_page(4)
+        finally:
+            splash = getattr(self, '_startup_splash', None)
+            if splash is not None:
+                splash.finish(self)
+                self._startup_splash = None
+                self._startup_app = None
+        QTimer.singleShot(0, self._deferred_startup_services)
+
+    def _deferred_startup_services(self) -> None:
         self._bootstrap_session()
-        self._start_seamless_server()
+        QTimer.singleShot(0, self._start_seamless_server)
+        QTimer.singleShot(300, self._warmup_lazy_pages)
+
+    def begin_startup(self, app, splash) -> None:
+        """显示主窗口后执行耗时初始化，并关闭闪屏。"""
+        self._startup_app = app
+        self._startup_splash = splash
+        self.show()
+        app.processEvents()
+        QTimer.singleShot(0, self._deferred_startup)
 
     def _thread_log(self, text: str) -> None:
         self.worker.log.emit(text)
@@ -424,7 +686,8 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _on_auto_switched(self, email: str) -> None:
         self._append_log(f"【自动换号】已切换至 {email}")
-        self.switch_status.setText(f"自动换号成功: {email}")
+        if hasattr(self, "switch_status"):
+            self.switch_status.setText(f"自动换号成功: {email}")
         if mark_account_used(email):
             self._refresh_table()
         self._refresh_inject_status()
@@ -452,14 +715,62 @@ class MainWindow(QMainWindow):
         content_lay.setContentsMargins(28, 24, 28, 24)
         content_lay.setSpacing(18)
         self.stack = QStackedWidget()
+        self._page_builders = {
+            1: self._build_page_device,
+            2: self._build_page_backup,
+            3: self._build_page_pool,
+            4: self._build_page_accounts,
+            5: self._build_page_logs,
+        }
+        self._pages_ready = {0: True}
         self.stack.addWidget(self._build_page_auth())
-        self.stack.addWidget(self._build_page_device())
-        self.stack.addWidget(self._build_page_backup())
-        self.stack.addWidget(self._build_page_pool())
-        self.stack.addWidget(self._build_page_accounts())
-        self.stack.addWidget(self._build_page_logs())
+        for index in range(1, 6):
+            self.stack.addWidget(self._make_page_placeholder(index))
         content_lay.addWidget(self.stack)
         layout.addWidget(content, 1)
+
+    def _make_page_placeholder(self, index: int) -> QWidget:
+        wrap = QWidget()
+        lay = QVBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        hint = QLabel("页面加载中…")
+        hint.setObjectName("HintLabel")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addStretch(1)
+        lay.addWidget(hint)
+        lay.addStretch(1)
+        wrap.setProperty("page_index", index)
+        return wrap
+
+    def _ensure_page(self, index: int) -> None:
+        if self._pages_ready.get(index):
+            return
+        builder = self._page_builders.get(index)
+        if builder is None:
+            return
+        old = self.stack.widget(index)
+        page = builder()
+        self.stack.removeWidget(old)
+        old.deleteLater()
+        self.stack.insertWidget(index, page)
+        self._pages_ready[index] = True
+        if index == 3:
+            self._load_pool_settings()
+        elif index == 4:
+            self._load_probe_settings()
+            self._refresh_table()
+        elif index == 2:
+            self._refresh_backup_list()
+        elif index == 5:
+            cfg = load_config()
+            if hasattr(self, "verbose_log_cb"):
+                self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
+
+    def _warmup_lazy_pages(self) -> None:
+        for index in (1, 2, 5):
+            if not self._pages_ready.get(index):
+                self._ensure_page(index)
+                QApplication.processEvents()
 
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
@@ -517,7 +828,9 @@ class MainWindow(QMainWindow):
         return sidebar
 
     def _goto_page(self, index: int) -> None:
-        self.stack.setCurrentIndex(max(0, index))
+        index = max(0, index)
+        self._ensure_page(index)
+        self.stack.setCurrentIndex(index)
         if self.nav_list.currentRow() != index:
             self.nav_list.setCurrentRow(index)
         if index == NAV_ITEMS.index("对话备份"):
@@ -914,19 +1227,12 @@ class MainWindow(QMainWindow):
         self.fetch_progress = QProgressBar()
         self.fetch_progress.setRange(0, 0)
         self.fetch_progress.setVisible(False)
-        self.fetch_status = QLabel(
-            "定时拉取仅保存到账号库，不登录 Cursor。"
-            "Cursor 内 429 自动换号走 seamless_server（需已注入）。"
-        )
-        self.fetch_status.setObjectName("InfoBanner")
-        self.fetch_status.setWordWrap(True)
         fp.addWidget(title2)
         fp.addWidget(interval_card)
         fp.addWidget(self.force_new_cb)
         fp.addWidget(self.quota_label)
         fp.addLayout(btns)
         fp.addWidget(self.fetch_progress)
-        fp.addWidget(self.fetch_status)
         fp.addStretch(1)
 
         top_lay.addWidget(switch_panel, 1)
@@ -966,7 +1272,14 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.setSpacing(10)
         header.addWidget(self._page_header("账号库", "本地保存的拉取账号，可一键登录 Cursor。"), 1)
-        export_btn = QPushButton("导出 CSV")
+        self.accounts_stats_chip = QPushButton("—")
+        self.accounts_stats_chip.setObjectName("AccountStatsChip")
+        self.accounts_stats_chip.setFixedHeight(40)
+        self.accounts_stats_chip.setMinimumWidth(148)
+        self.accounts_stats_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.accounts_stats_chip.setToolTip("点击查看账号库统计详情")
+        self.accounts_stats_chip.clicked.connect(self._show_account_stats_dialog)
+        export_btn = QPushButton("导出")
         export_btn.setObjectName("AccountsHeaderBtn")
         export_btn.setFixedSize(104, 40)
         export_btn.clicked.connect(self._on_export)
@@ -974,6 +1287,7 @@ class MainWindow(QMainWindow):
         clear_btn.setObjectName("AccountsDangerBtn")
         clear_btn.setFixedSize(72, 40)
         clear_btn.clicked.connect(self._on_clear_accounts)
+        header.addWidget(self.accounts_stats_chip)
         header.addWidget(export_btn)
         header.addWidget(clear_btn)
         root.addLayout(header)
@@ -1015,7 +1329,13 @@ class MainWindow(QMainWindow):
 
         self.table = QTableWidget(0, 6)
         self.table.setObjectName("AccountTable")
-        self.table.setHorizontalHeaderLabels(["邮箱", "本地", "探测", "拉取时间", "消息", "操作"])
+        self.table.setHorizontalHeaderLabels(["邮箱", "本地", "探测", "用量", "操作", "拉取时间"])
+        for col in (1, 2):
+            header_item = self.table.horizontalHeaderItem(col)
+            if header_item:
+                header_item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+                )
         self.table.setAlternatingRowColors(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -1029,13 +1349,13 @@ class MainWindow(QMainWindow):
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 72)
-        self.table.setColumnWidth(2, 72)
-        self.table.setColumnWidth(3, 170)
-        self.table.setColumnWidth(5, 250)
+        self.table.setColumnWidth(1, 78)
+        self.table.setColumnWidth(2, 78)
+        self.table.setColumnWidth(4, 330)
+        self.table.setColumnWidth(5, 172)
         _apply_table_palette(self.table)
         root.addWidget(self.table, 1)
         return page
@@ -1066,7 +1386,7 @@ class MainWindow(QMainWindow):
         self.chip_activated.setText("已激活" if self._device_activated else "未激活")
         self.chip_quota.setText(self._quota_display_text())
         self.chip_expire.setText(_format_expire_time(self._end_time))
-        self.chip_inject.setText("开启" if "已开启" in self.inject_label.text() else "关闭")
+        self.chip_inject.setText("开启" if hasattr(self, "inject_label") and "已开启" in self.inject_label.text() else "关闭")
 
     def _wire_worker(self) -> None:
         self.worker.log.connect(self._append_log)
@@ -1090,25 +1410,28 @@ class MainWindow(QMainWindow):
     def _append_log(self, text: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
         line = f"[{ts}] {text}"
-        self.log_view.append(line)
-        self.log_view.ensureCursorVisible()
+        if hasattr(self, "log_view"):
+            self.log_view.append(line)
+            self.log_view.ensureCursorVisible()
         if hasattr(self, "pool_log_view") and any(marker in text for marker in _POOL_LOG_MARKERS):
             self.pool_log_view.append(line)
             self.pool_log_view.ensureCursorVisible()
 
     def _on_clear_pool_log(self) -> None:
-        self.pool_log_view.clear()
+        if hasattr(self, "pool_log_view"):
+            self.pool_log_view.clear()
         self._append_log("号池页日志已清空")
 
     def _log_json(self, raw: dict) -> None:
-        if self.verbose_log_cb.isChecked():
+        if hasattr(self, "verbose_log_cb") and self.verbose_log_cb.isChecked():
             self._append_log(json.dumps(raw, ensure_ascii=False, indent=2))
 
     def _refresh_device_display(self) -> None:
         paths = config_paths()
         code = current_device_code() or self.api.device.code
-        self.device_code_label.setText(code or "—")
-        self.config_dir_label.setText(paths.get("config_dir", "—"))
+        if hasattr(self, "device_code_label"):
+            self.device_code_label.setText(code or "—")
+            self.config_dir_label.setText(paths.get("config_dir", "—"))
         self._set_auth_stat("device", code or "—")
 
     def _reload_api_client(self) -> None:
@@ -1321,8 +1644,9 @@ class MainWindow(QMainWindow):
             injected = self.switcher.is_injected()
         except Exception:
             injected = False
-        mode = "无感热替换" if injected and not self.force_full_cb.isChecked() else "完整重启"
-        self.inject_label.setText(f"无感注入: {'已开启' if injected else '未开启'}  ·  切号模式: {mode}")
+        if hasattr(self, "inject_label") and hasattr(self, "force_full_cb"):
+            mode = "无感热替换" if injected and not self.force_full_cb.isChecked() else "完整重启"
+            self.inject_label.setText(f"无感注入: {'已开启' if injected else '未开启'}  ·  切号模式: {mode}")
         self._update_header_chips()
 
     def _apply_init_data(self, raw: dict) -> None:
@@ -1347,6 +1671,9 @@ class MainWindow(QMainWindow):
         self.remember_cb.setChecked(bool(cfg.get("remember")))
         if cfg.get("email"):
             self._set_email_field(cfg.get("email", ""))
+
+    def _load_pool_settings(self) -> None:
+        cfg = load_config()
         self.interval_spin.blockSignals(True)
         self.interval_jitter_spin.blockSignals(True)
         self.interval_spin.setValue(int(cfg.get("interval", 60) or 60))
@@ -1355,7 +1682,11 @@ class MainWindow(QMainWindow):
         self.interval_jitter_spin.blockSignals(False)
         self.force_new_cb.setChecked(bool(cfg.get("force_new", False)))
         self.force_full_cb.setChecked(bool(cfg.get("force_full", False)))
-        self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
+
+    def _load_probe_settings(self) -> None:
+        cfg = load_config()
+        if not hasattr(self, "probe_interval_spin"):
+            return
         self.probe_interval_spin.blockSignals(True)
         self.probe_schedule_cb.blockSignals(True)
         self.probe_interval_spin.setValue(int(cfg.get("probe_interval", 30) or 30))
@@ -1367,19 +1698,33 @@ class MainWindow(QMainWindow):
             self._start_probe_schedule()
 
     def _save_settings(self) -> None:
-        save_config(
-            {
-                "remember": self.remember_cb.isChecked(),
-                "email": self.email_input.text().strip() if self.remember_cb.isChecked() else "",
-                "interval": self.interval_spin.value(),
-                "interval_jitter": self.interval_jitter_spin.value(),
-                "force_new": self.force_new_cb.isChecked(),
-                "force_full": self.force_full_cb.isChecked(),
-                "verbose_log": self.verbose_log_cb.isChecked(),
-                "probe_interval": self.probe_interval_spin.value(),
-                "probe_scheduled": self.probe_schedule_cb.isChecked(),
-            }
-        )
+        cfg = {
+            "remember": self.remember_cb.isChecked(),
+            "email": self.email_input.text().strip() if self.remember_cb.isChecked() else "",
+        }
+        if hasattr(self, "interval_spin"):
+            cfg["interval"] = self.interval_spin.value()
+            cfg["interval_jitter"] = self.interval_jitter_spin.value()
+            cfg["force_new"] = self.force_new_cb.isChecked()
+            cfg["force_full"] = self.force_full_cb.isChecked()
+        if hasattr(self, "verbose_log_cb"):
+            cfg["verbose_log"] = self.verbose_log_cb.isChecked()
+        if hasattr(self, "probe_interval_spin"):
+            cfg["probe_interval"] = self.probe_interval_spin.value()
+            cfg["probe_scheduled"] = self.probe_schedule_cb.isChecked()
+        save_config(cfg)
+
+    def _make_centered_badge_cell(self, badge: QLabel) -> QWidget:
+        wrap = QWidget()
+        wrap.setObjectName("TableStatusCell")
+        wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addStretch(1)
+        lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
+        lay.addStretch(1)
+        return wrap
 
     def _make_status_badge(self, status: str) -> QWidget:
         text, obj = _status_label(status)
@@ -1387,12 +1732,56 @@ class MainWindow(QMainWindow):
         badge.setObjectName(obj)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFixedSize(56, 28)
+        return self._make_centered_badge_cell(badge)
+
+    def _confirm_global_action(self, title: str, text: str) -> bool:
+        reply = QMessageBox.warning(
+            self,
+            title,
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _update_table_probe_row(self, account_id: str, result: dict) -> None:
+        accounts = load_accounts()
+        for row, acc in enumerate(accounts):
+            if acc.get("id") != account_id:
+                continue
+            merged = dict(acc)
+            for key in ("probe_status", "probe_percent", "probe_wall_percent", "probe_message"):
+                if key in result:
+                    merged[key] = result[key]
+            self.table.setCellWidget(row, 2, self._make_probe_badge(merged))
+            self.table.setCellWidget(row, 3, self._make_usage_cell(merged))
+            break
+
+    def _make_usage_cell(self, acc: dict) -> QWidget:
         wrap = QWidget()
-        wrap.setObjectName("TableStatusCell")
+        wrap.setObjectName("TableUsageCell")
+        wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         lay = QHBoxLayout(wrap)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(badge)
+        lay.setContentsMargins(8, 0, 8, 0)
+        lay.setSpacing(8)
+
+        value, variant, tip = _usage_bar_info(acc)
+        if tip:
+            wrap.setToolTip(tip)
+
+        if value is None:
+            placeholder = QLabel("—")
+            placeholder.setObjectName("AccountUsagePlaceholder")
+            placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addStretch(1)
+            lay.addWidget(placeholder)
+            lay.addStretch(1)
+            return wrap
+
+        bar = UsageBarWidget(value, variant)
+        lay.addStretch(1)
+        lay.addWidget(bar, 0, Qt.AlignmentFlag.AlignCenter)
+        lay.addStretch(1)
         return wrap
 
     def _make_probe_badge(self, acc: dict) -> QWidget:
@@ -1406,38 +1795,39 @@ class MainWindow(QMainWindow):
         tip = acc.get("probe_message") or ""
         if tip:
             badge.setToolTip(tip)
-        wrap = QWidget()
-        wrap.setObjectName("TableStatusCell")
-        lay = QHBoxLayout(wrap)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(badge)
-        return wrap
+        return self._make_centered_badge_cell(badge)
 
     def _make_table_action_buttons(self, acc: dict) -> QWidget:
         wrap = QWidget()
         wrap.setObjectName("TableActionCell")
-        wrap.setMinimumWidth(238)
+        wrap.setMinimumWidth(318)
         lay = QHBoxLayout(wrap)
         lay.setContentsMargins(5, 4, 5, 4)
-        lay.setSpacing(5)
+        lay.setSpacing(6)
         detail = QPushButton("详情")
         detail.setObjectName("TableBtnDetail")
-        detail.setFixedSize(54, 28)
+        detail.setFixedSize(50, 28)
         detail.clicked.connect(lambda _=None, a=acc: self._show_account_detail(a))
         login = QPushButton("登录")
         login.setObjectName("TableBtn")
-        login.setFixedSize(54, 28)
+        login.setFixedSize(50, 28)
         login.clicked.connect(lambda _=None, a=acc: self._on_switch_local(a))
         copy = QPushButton("复制")
         copy.setObjectName("TableBtnSecondary")
-        copy.setFixedSize(54, 28)
+        copy.setFixedSize(50, 28)
         copy.clicked.connect(lambda _=None, a=acc: self._copy_token(a))
+        used = QPushButton("标已用")
+        used.setObjectName("TableBtnWarn")
+        used.setFixedSize(62, 28)
+        used.setToolTip("将本地状态标记为已用")
+        used.clicked.connect(lambda _=None, aid=acc.get("id", ""): self._mark_row_used(aid))
         delete = QPushButton("删除")
         delete.setObjectName("DangerTableBtn")
-        delete.setFixedSize(54, 28)
+        delete.setFixedSize(50, 28)
         delete.clicked.connect(lambda _=None, aid=acc.get("id", ""): self._delete_row(aid))
-        for btn in (detail, login, copy, delete):
+        if acc.get("status") == "used":
+            used.setEnabled(False)
+        for btn in (detail, login, copy, used, delete):
             lay.addWidget(btn)
         return wrap
 
@@ -1445,6 +1835,8 @@ class MainWindow(QMainWindow):
         AccountDetailDialog(acc, self).exec()
 
     def _refresh_table(self) -> None:
+        if not hasattr(self, "table"):
+            return
         accounts = load_accounts()
         self.accounts_empty_wrap.setVisible(not accounts)
         self.table.setVisible(bool(accounts))
@@ -1453,23 +1845,43 @@ class MainWindow(QMainWindow):
             self.table.setRowHeight(row, 58)
             email = acc.get("email", "")
             fetched = _format_fetched_at(acc.get("fetched_at", ""))
-            probe_msg = acc.get("probe_message") or ""
-            api_msg = acc.get("api_message") or ""
-            message = _truncate_text(probe_msg or api_msg or "—", 22)
-            full_tip = probe_msg or api_msg or ""
-            for col, value in ((0, email), (3, fetched), (4, message)):
+            for col, value in ((0, email), (5, fetched)):
                 item = QTableWidgetItem(value)
                 if col == 0:
                     item.setToolTip(email)
-                elif col == 4:
-                    item.setToolTip(full_tip or message)
+                elif col == 5:
+                    item.setToolTip(fetched)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
                 )
                 self.table.setItem(row, col, item)
             self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
             self.table.setCellWidget(row, 2, self._make_probe_badge(acc))
-            self.table.setCellWidget(row, 5, self._make_table_action_buttons(acc))
+            self.table.setCellWidget(row, 3, self._make_usage_cell(acc))
+            self.table.setCellWidget(row, 4, self._make_table_action_buttons(acc))
+        self._update_accounts_stats_chip()
+
+    def _update_accounts_stats_chip(self) -> None:
+        if not hasattr(self, "accounts_stats_chip"):
+            return
+        stats = summarize_accounts()
+        total = int(stats.get("total") or 0)
+        if total <= 0:
+            self.accounts_stats_chip.setText("暂无账号")
+            self.accounts_stats_chip.setEnabled(False)
+            return
+        local = stats.get("local") or {}
+        avail = int(local.get("available") or 0)
+        used = int(local.get("used") or 0)
+        self.accounts_stats_chip.setEnabled(True)
+        self.accounts_stats_chip.setText(f"可用 {avail}  ·  已用 {used}")
+
+    def _show_account_stats_dialog(self) -> None:
+        stats = summarize_accounts()
+        if not stats.get("total"):
+            QMessageBox.information(self, "提示", "账号库为空")
+            return
+        AccountStatsDialog(stats, self).exec()
 
     def _copy_token(self, acc: dict) -> None:
         token = acc.get("token", "")
@@ -1481,6 +1893,11 @@ class MainWindow(QMainWindow):
 
     def _delete_row(self, account_id: str) -> None:
         if delete_account(account_id):
+            self._refresh_table()
+
+    def _mark_row_used(self, account_id: str) -> None:
+        if update_status(account_id, "used"):
+            self._append_log("账号已手动标记为已用")
             self._refresh_table()
 
     def _set_probe_ui_busy(self, busy: bool, total: int = 0) -> None:
@@ -1517,7 +1934,19 @@ class MainWindow(QMainWindow):
         self._start_probe(ids)
 
     def _on_probe_all(self) -> None:
-        ids = [a.get("id", "") for a in load_accounts()]
+        accounts = load_accounts()
+        if not accounts:
+            QMessageBox.information(self, "提示", "没有可探测的账号")
+            return
+        count = len(accounts)
+        if not self._confirm_global_action(
+            "确认探测全部",
+            f"将对全部 {count} 条账号并发探测用量。\n"
+            "仅使用各账号自己的 Token，不写入本机设备信息。\n\n"
+            "确定继续？",
+        ):
+            return
+        ids = [a.get("id", "") for a in accounts]
         self._start_probe(ids)
 
     def _probe_single_async(self, account_id: str) -> None:
@@ -1534,7 +1963,7 @@ class MainWindow(QMainWindow):
 
     @Slot(str, dict)
     def _on_probe_item_done(self, account_id: str, result: dict) -> None:
-        self._refresh_table()
+        self._update_table_probe_row(account_id, result)
 
     @Slot(bool, str)
     def _on_probe_batch_done(self, ok: bool, msg: str) -> None:
@@ -1711,7 +2140,6 @@ class MainWindow(QMainWindow):
 
     def _do_fetch(self) -> None:
         if self._fetching:
-            self.fetch_status.setText("正在从号池拉取账号，请稍候…")
             return
         self._fetching = True
         self.fetch_once_btn.setEnabled(False)
@@ -1742,7 +2170,6 @@ class MainWindow(QMainWindow):
                     api_message=msg,
                     raw=data,
                 )
-                self.fetch_status.setText(f"拉取成功，已保存到账号库: {email}")
                 self._append_log(f"【拉取保存】已写入账号库: {email}（未登录 Cursor）")
                 self._refresh_table()
                 aid = entry.get("id", "")
@@ -1750,9 +2177,9 @@ class MainWindow(QMainWindow):
                     self._append_log(f"【探测】拉取后自动探测: {email}")
                     self._probe_single_async(aid)
             else:
-                self.fetch_status.setText(f"拉取失败: {msg}")
+                self._append_log(f"【拉取保存】响应缺少邮箱或 Token: {msg}")
         else:
-            self.fetch_status.setText(f"拉取失败: {msg}")
+            self._append_log(f"【拉取保存】失败: {msg}")
         if self._poll_running:
             self._schedule_next_poll()
 
@@ -1853,19 +2280,44 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "切号失败", outcome.message)
 
     def _on_export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出 CSV", "accounts.csv", "CSV (*.csv)")
+        accounts = load_accounts()
+        if not accounts:
+            QMessageBox.information(self, "提示", "账号库为空，无可导出内容")
+            return
+        default_name = f"accounts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        path, _selected = QFileDialog.getSaveFileName(
+            self,
+            "导出账号库",
+            default_name,
+            "CSV 表格 (*.csv);;JSON 完整备份 (*.json)",
+        )
         if not path:
             return
         try:
-            export_csv(path)
-            self._append_log(f"已导出: {path}")
+            fmt, count = export_accounts(path)
+            fmt_label = "CSV" if fmt == "csv" else "JSON"
+            self._append_log(f"【导出】已导出 {count} 条账号 → {path}（{fmt_label}）")
+            QMessageBox.information(
+                self,
+                "导出成功",
+                f"已导出 {count} 条账号到:\n{path}\n\n"
+                f"格式: {fmt_label}\n"
+                "⚠ 文件含 Token 等敏感信息，请勿泄露或上传到公共位置。",
+            )
         except Exception as e:
             QMessageBox.warning(self, "导出失败", str(e))
 
     def _on_clear_accounts(self) -> None:
-        if QMessageBox.question(self, "确认", "清空本地账号列表？") == QMessageBox.StandardButton.Yes:
-            clear_accounts()
-            self._refresh_table()
+        accounts = load_accounts()
+        if not accounts:
+            return
+        if not self._confirm_global_action(
+            "确认清空账号库",
+            f"将永久删除本地保存的 {len(accounts)} 条账号及探测记录，此操作不可恢复。\n\n确定清空？",
+        ):
+            return
+        clear_accounts()
+        self._refresh_table()
 
     def _on_clear_log(self) -> None:
         self.log_view.clear()
@@ -1895,7 +2347,24 @@ def _apply_table_palette(table: QTableWidget) -> None:
     table.setPalette(pal)
 
 
+def run_application(app: QApplication, splash) -> int:
+    palette = app.palette()
+    palette.setColor(QPalette.ColorRole.Highlight, QColor("#dbeafe"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#172033"))
+    app.setPalette(palette)
+
+    splash.set_message("正在构建主界面…")
+    app.processEvents()
+
+    win = MainWindow()
+    splash.set_message("正在打开窗口…")
+    app.processEvents()
+    win.begin_startup(app, splash)
+    return app.exec()
+
+
 def main() -> int:
+    """无闪屏入口（供调试）。"""
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     palette = app.palette()
@@ -1905,6 +2374,7 @@ def main() -> int:
     app.setPalette(palette)
     win = MainWindow()
     win.show()
+    QTimer.singleShot(0, win._deferred_startup)
     return app.exec()
 
 

@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import uuid
+import csv
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,7 +42,7 @@ def save_config(cfg: dict) -> None:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
 
 
-def load_accounts() -> list[dict]:
+def _read_accounts_file() -> list[dict]:
     _ensure_data_dir()
     if not os.path.isfile(_ACCOUNTS_FILE):
         return []
@@ -55,11 +56,19 @@ def load_accounts() -> list[dict]:
     return []
 
 
-def save_accounts(accounts: list[dict]) -> None:
+def _write_accounts_file(accounts: list[dict]) -> None:
     _ensure_data_dir()
+    with open(_ACCOUNTS_FILE, 'w', encoding='utf-8') as f:
+        json.dump(accounts, f, ensure_ascii=False, indent=2)
+
+
+def load_accounts() -> list[dict]:
+    return _read_accounts_file()
+
+
+def save_accounts(accounts: list[dict]) -> None:
     with _save_lock:
-        with open(_ACCOUNTS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(accounts, f, ensure_ascii=False, indent=2)
+        _write_accounts_file(accounts)
 
 
 def add_account(
@@ -130,6 +139,17 @@ def _clear_probe_fields(entry: dict) -> None:
         entry.pop(key, None)
 
 
+def _apply_probe_fields(entry: dict, probe: dict) -> None:
+    status = str(probe.get('probe_status') or '').lower()
+    entry['probe_status'] = status or 'unknown'
+    pct = probe.get('probe_percent')
+    wall = probe.get('probe_wall_percent')
+    entry['probe_percent'] = pct if isinstance(pct, (int, float)) else None
+    entry['probe_wall_percent'] = wall if isinstance(wall, (int, float)) else None
+    entry['probe_message'] = str(probe.get('probe_message') or '')
+    entry['probed_at'] = _now_iso()
+
+
 def update_probe_result(account_id: str, probe: dict) -> bool:
     """只更新指定账号的 probe_* 字段。throttled/network_error 不覆盖已有有效探测结果。"""
     if not account_id:
@@ -137,20 +157,39 @@ def update_probe_result(account_id: str, probe: dict) -> bool:
     status = str(probe.get('probe_status') or '').lower()
     if status in ('throttled', 'network_error'):
         return False
-    accounts = load_accounts()
-    for a in accounts:
-        if a.get('id') != account_id:
-            continue
-        a['probe_status'] = status or 'unknown'
-        pct = probe.get('probe_percent')
-        wall = probe.get('probe_wall_percent')
-        a['probe_percent'] = pct if isinstance(pct, (int, float)) else None
-        a['probe_wall_percent'] = wall if isinstance(wall, (int, float)) else None
-        a['probe_message'] = str(probe.get('probe_message') or '')
-        a['probed_at'] = _now_iso()
-        save_accounts(accounts)
-        return True
+    with _save_lock:
+        accounts = _read_accounts_file()
+        for a in accounts:
+            if a.get('id') != account_id:
+                continue
+            _apply_probe_fields(a, probe)
+            _write_accounts_file(accounts)
+            return True
     return False
+
+
+def update_probe_results_batch(items: list[tuple[str, dict]]) -> int:
+    """批量写入探测结果（单次读-改-写，避免并发探测互相覆盖）。"""
+    if not items:
+        return 0
+    with _save_lock:
+        accounts = _read_accounts_file()
+        by_id = {a.get('id'): a for a in accounts}
+        updated = 0
+        for account_id, probe in items:
+            if not account_id:
+                continue
+            status = str(probe.get('probe_status') or '').lower()
+            if status in ('throttled', 'network_error'):
+                continue
+            entry = by_id.get(account_id)
+            if not entry:
+                continue
+            _apply_probe_fields(entry, probe)
+            updated += 1
+        if updated:
+            _write_accounts_file(accounts)
+        return updated
 
 
 def get_account_by_id(account_id: str) -> dict | None:
@@ -182,6 +221,74 @@ def get_accounts_needing_probe(max_age_seconds: int) -> list[dict]:
         except (TypeError, ValueError):
             out.append(a)
     return out
+
+
+def _local_bucket(account: dict) -> str:
+    status = str(account.get('status') or 'available').lower()
+    if status in ('available', 'ok', 'ready'):
+        return 'available'
+    if status in ('used', 'disabled', 'bad'):
+        return 'used'
+    return 'other'
+
+
+def _probe_bucket(account: dict) -> str:
+    status = str(account.get('probe_status') or '').lower()
+    pct = account.get('probe_percent')
+    if status == 'limited':
+        return 'limited'
+    if status == 'valid':
+        if isinstance(pct, (int, float)) and pct >= 80:
+            return 'warn'
+        return 'ok'
+    if status == 'expired':
+        return 'expired'
+    if status in ('throttled', 'network_error'):
+        return 'unknown'
+    if not status or status == 'unknown':
+        return 'unprobed'
+    return 'other'
+
+
+def summarize_accounts(accounts: list[dict] | None = None) -> dict:
+    """汇总账号库本地状态、探测状态与可切换数量。"""
+    rows = list(accounts if accounts is not None else load_accounts())
+    local = {'available': 0, 'used': 0, 'other': 0}
+    probe = {'ok': 0, 'warn': 0, 'limited': 0, 'expired': 0, 'unprobed': 0, 'unknown': 0, 'other': 0}
+    combo = {
+        'ready': 0,
+        'warn': 0,
+        'full_but_available': 0,
+        'expired_but_available': 0,
+        'unprobed_available': 0,
+    }
+    last_probed_at = ''
+    for account in rows:
+        lb = _local_bucket(account)
+        local[lb] = local.get(lb, 0) + 1
+        pb = _probe_bucket(account)
+        probe[pb] = probe.get(pb, 0) + 1
+        if lb == 'available':
+            if pb == 'ok':
+                combo['ready'] += 1
+            elif pb == 'warn':
+                combo['warn'] += 1
+            elif pb == 'limited':
+                combo['full_but_available'] += 1
+            elif pb == 'expired':
+                combo['expired_but_available'] += 1
+            elif pb == 'unprobed':
+                combo['unprobed_available'] += 1
+        probed_at = str(account.get('probed_at') or '')
+        if probed_at and probed_at > last_probed_at:
+            last_probed_at = probed_at
+    return {
+        'total': len(rows),
+        'local': local,
+        'probe': probe,
+        'combo': combo,
+        'last_probed_at': last_probed_at,
+    }
 
 
 def delete_account(account_id: str) -> bool:
@@ -241,25 +348,108 @@ def update_auth_state_from_init(data: dict) -> dict:
     return state
 
 
-def export_csv(path: str) -> None:
-    accounts = load_accounts()
-    lines = ['email,password,token,refresh_token,status,fetched_at,api_message']
-    for a in accounts:
-        def esc(s: str) -> str:
-            s = str(s or '')
-            if ',' in s or '"' in s or '\n' in s:
-                return '"' + s.replace('"', '""') + '"'
-            return s
-        lines.append(
-            ','.join(
-                esc(a.get('email', '')),
-                esc(a.get('pwd', '')),
-                esc(a.get('token', '')),
-                esc(a.get('refresh_token', '')),
-                esc(a.get('status', '')),
-                esc(a.get('fetched_at', '')),
-                esc(a.get('api_message', '')),
-            )
-        )
+def _probe_label_for_export(probe_status: str, probe_percent: float | None) -> str:
+    s = str(probe_status or '').lower()
+    if s == 'limited':
+        return '已满'
+    if s == 'valid':
+        if isinstance(probe_percent, (int, float)) and probe_percent >= 80:
+            return '将满'
+        return '可用'
+    if s == 'expired':
+        return '过期'
+    if s in ('throttled', 'network_error'):
+        return '未确定'
+    if not s or s == 'unknown':
+        return '未探测'
+    return probe_status or '未知'
+
+
+def _account_web_token(account: dict) -> str:
+    raw = account.get('raw')
+    if isinstance(raw, dict):
+        return str(raw.get('web_token') or '')
+    return ''
+
+
+def _account_to_csv_row(account: dict) -> dict[str, str]:
+    probe_status = str(account.get('probe_status') or '')
+    probe_percent = account.get('probe_percent')
+    pct_text = ''
+    if isinstance(probe_percent, (int, float)):
+        pct_text = f'{probe_percent:g}'
+    return {
+        'email': str(account.get('email') or ''),
+        'password': str(account.get('pwd') or ''),
+        'token': str(account.get('token') or ''),
+        'web_token': _account_web_token(account),
+        'refresh_token': str(account.get('refresh_token') or ''),
+        'status': str(account.get('status') or ''),
+        'probe_status': probe_status,
+        'probe_percent': pct_text,
+        'probe_label': _probe_label_for_export(probe_status, probe_percent),
+        'probe_message': str(account.get('probe_message') or ''),
+        'probed_at': str(account.get('probed_at') or ''),
+        'fetched_at': str(account.get('fetched_at') or ''),
+        'used_at': str(account.get('used_at') or ''),
+        'api_message': str(account.get('api_message') or ''),
+        'id': str(account.get('id') or ''),
+    }
+
+
+_CSV_FIELDNAMES = [
+    'email',
+    'password',
+    'token',
+    'web_token',
+    'refresh_token',
+    'status',
+    'probe_status',
+    'probe_percent',
+    'probe_label',
+    'probe_message',
+    'probed_at',
+    'fetched_at',
+    'used_at',
+    'api_message',
+    'id',
+]
+
+
+def export_csv(path: str, accounts: list[dict] | None = None) -> int:
+    """导出账号库为 CSV（UTF-8 BOM，Excel 可直接打开）。返回导出行数。"""
+    rows = accounts if accounts is not None else load_accounts()
+    if not rows:
+        return 0
     with open(path, 'w', encoding='utf-8-sig', newline='') as f:
-        f.write('\n'.join(lines))
+        writer = csv.DictWriter(f, fieldnames=_CSV_FIELDNAMES)
+        writer.writeheader()
+        for account in rows:
+            writer.writerow(_account_to_csv_row(account))
+    return len(rows)
+
+
+def export_json(path: str, accounts: list[dict] | None = None) -> int:
+    """导出账号库完整 JSON 备份（含 raw 与探测字段）。返回导出行数。"""
+    rows = accounts if accounts is not None else load_accounts()
+    if not rows:
+        return 0
+    payload = {
+        'version': 1,
+        'exported_at': _now_iso(),
+        'count': len(rows),
+        'accounts': rows,
+    }
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    return len(rows)
+
+
+def export_accounts(path: str, accounts: list[dict] | None = None) -> tuple[str, int]:
+    """按扩展名导出账号库。返回 (格式, 行数)。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.json':
+        return 'json', export_json(path, accounts)
+    if ext and ext != '.csv':
+        path = f'{path}.csv'
+    return 'csv', export_csv(path, accounts)

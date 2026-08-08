@@ -373,7 +373,7 @@ QPushButton#DangerBtn:hover, QPushButton#DangerTableBtn:hover, QPushButton#Accou
     background: #ffe4e6;
 }
 
-QPushButton#TableBtn, QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary, QPushButton#DangerTableBtn {
+QPushButton#TableBtn, QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary, QPushButton#TableBtnWarn, QPushButton#DangerTableBtn {
     min-height: 24px;
     min-width: 0px;
     padding: 0 6px;
@@ -399,6 +399,17 @@ QPushButton#TableBtn {
 
 QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary {
     background: #f8fafc;
+}
+
+QPushButton#TableBtnWarn {
+    background: #fffbeb;
+    color: #92400e;
+    border-color: #fde68a;
+}
+
+QPushButton#TableBtnWarn:hover {
+    background: #fef3c7;
+    border-color: #fcd34d;
 }
 
 QPushButton#DetailCopyBtn {
@@ -520,9 +531,22 @@ QTableWidget#AccountTable::item:hover {
     color: #172033;
 }
 
-QTableWidget#AccountTable QWidget#TableStatusCell,
+QTableWidget#AccountTable QWidget#TableStatusCell {
+    background: transparent;
+}
+
+QTableWidget#AccountTable QWidget#TableUsageCell {
+    background: transparent;
+}
+
 QTableWidget#AccountTable QWidget#TableActionCell {
     background: transparent;
+}
+
+QLabel#AccountUsagePlaceholder {
+    color: #94a3b8;
+    font-size: 13px;
+    font-weight: 700;
 }
 
 QTableWidget QWidget {
@@ -557,6 +581,93 @@ QScrollBar::handle:vertical {
 
 QDialog#AccountDetailDialog {
     background: #eef2f6;
+}
+
+QDialog#AccountStatsDialog {
+    background: #eef2f6;
+}
+
+QLabel#StatsDialogTitle {
+    color: #111827;
+    font-size: 20px;
+    font-weight: 850;
+}
+
+QLabel#StatsDialogSubtitle {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#StatsSectionTitle {
+    color: #334155;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+QFrame#StatsMetricCard {
+    background: #ffffff;
+    border: 1px solid #dbe3ee;
+    border-radius: 10px;
+}
+
+QLabel#StatsMetricValue {
+    color: #0f172a;
+    font-size: 24px;
+    font-weight: 850;
+}
+
+QLabel#StatsMetricValueWarn {
+    color: #c2410c;
+    font-size: 24px;
+    font-weight: 850;
+}
+
+QLabel#StatsMetricValueOk {
+    color: #166534;
+    font-size: 24px;
+    font-weight: 850;
+}
+
+QLabel#StatsMetricValueMuted {
+    color: #64748b;
+    font-size: 24px;
+    font-weight: 850;
+}
+
+QLabel#StatsMetricLabel {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QLabel#StatsMetricHint {
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#AccountStatsChip {
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: 8px;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 800;
+    padding: 0 14px;
+    text-align: center;
+}
+
+QPushButton#AccountStatsChip:hover {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+QPushButton#AccountStatsChip:disabled {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #94a3b8;
 }
 
 QLabel#DetailTitle {
