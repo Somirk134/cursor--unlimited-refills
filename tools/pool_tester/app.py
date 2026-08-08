@@ -12,12 +12,9 @@ import threading
 from datetime import datetime
 from typing import Callable
 
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(os.path.dirname(CURRENT_DIR))
-SRC_DIR = os.path.join(ROOT_DIR, "src")
-for _path in (CURRENT_DIR, SRC_DIR):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+from app_paths import bootstrap_paths
+
+bootstrap_paths()
 
 from PySide6.QtCore import QObject, Qt, QRectF, QSize, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette
@@ -74,6 +71,7 @@ from config_bundle import (
     import_bundle,
     reset_device_code,
 )
+from app_icon import load_app_icon
 from version import APP_NAME
 from switch_bridge import SwitchBridge, SwitchOutcome
 from seamless_bootstrap import sync_seamless_config, wire_seamless_server
@@ -1199,6 +1197,9 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
+        icon = load_app_icon()
+        if icon is not None:
+            self.setWindowIcon(icon)
         self.resize(1180, 760)
         self.setMinimumSize(1040, 680)
         self.setStyleSheet(APP_STYLESHEET)
@@ -3382,8 +3383,11 @@ def run_application(app: QApplication, splash) -> int:
 
 def main() -> int:
     """无闪屏入口（供调试）。"""
+    from app_icon import apply_app_icon
+
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    apply_app_icon(app)
     palette = app.palette()
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#6b7280"))
     palette.setColor(QPalette.ColorRole.Highlight, QColor("#dbeafe"))

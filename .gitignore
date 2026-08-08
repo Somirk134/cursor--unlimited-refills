@@ -29,5 +29,8 @@ out.log
 Thumbs.db
 .DS_Store
 
+# Release artifacts
+release/*.zip
+
 # Pool tester — local account/config data (contains tokens)
 tools/pool_tester/data/*.json

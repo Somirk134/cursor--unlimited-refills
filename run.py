@@ -5,15 +5,15 @@ import os
 import sys
 
 _ROOT = os.path.dirname(os.path.abspath(__file__))
-_TOOL_DIR = os.path.join(_ROOT, 'tools', 'pool_tester')
 _SRC_DIR = os.path.join(_ROOT, 'src')
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 
 def _bootstrap_paths() -> None:
-    os.chdir(_TOOL_DIR)
-    for path in (_TOOL_DIR, _SRC_DIR):
-        if path not in sys.path:
-            sys.path.insert(0, path)
+    from app_paths import bootstrap_paths
+
+    bootstrap_paths()
 
 
 def _center_on_screen(widget) -> None:
@@ -37,9 +37,9 @@ def _write_startup_error(exc: BaseException) -> None:
     except Exception:
         APP_NAME = 'Cursor 号池助手'
 
-    log_dir = os.path.join(_TOOL_DIR, 'data')
-    os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, 'startup_error.log')
+    from app_paths import data_dir
+
+    log_path = os.path.join(data_dir(), 'startup_error.log')
     with open(log_path, 'w', encoding='utf-8') as f:
         f.write(traceback.format_exc())
     if sys.platform == 'win32':
@@ -62,10 +62,12 @@ def main() -> int:
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
 
+    from app_icon import apply_app_icon
     from startup_splash import create_qt_splash
 
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
+    apply_app_icon(app)
     palette = app.palette()
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor('#6b7280'))
     app.setPalette(palette)

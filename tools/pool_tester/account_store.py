@@ -9,7 +9,9 @@ import csv
 from datetime import datetime, timezone
 from typing import Any
 
-_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+from app_paths import data_dir as _app_data_dir
+
+_DATA_DIR = _app_data_dir()
 _ACCOUNTS_FILE = os.path.join(_DATA_DIR, 'accounts.json')
 _CONFIG_FILE = os.path.join(_DATA_DIR, 'config.json')
 _AUTH_STATE_FILE = os.path.join(_DATA_DIR, 'auth_state.json')
