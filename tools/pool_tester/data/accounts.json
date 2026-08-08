@@ -1,0 +1,22 @@
+[
+  {
+    "id": "f584238c6146",
+    "email": "DashawnQuackenboss7015@hotmail.com",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhdXRoMHx1c2VyXzAxS1pCWTFRRFlKOTJaME1XQ0VXOTBINFg3IiwidGltZSI6IjE3ODYwMzMzMTUiLCJyYW5kb21uZXNzIjoiZDliMjRlMmUtOWRlZi00ZDk1IiwiZXhwIjoxNzkxMjE3MzE1LCJpc3MiOiJodHRwczovL2F1dGhlbnRpY2F0aW9uLmN1cnNvci5zaCIsInNjb3BlIjoib3BlbmlkIHByb2ZpbGUgZW1haWwgb2ZmbGluZV9hY2Nlc3MiLCJhdWQiOiJodHRwczovL2N1cnNvci5jb20iLCJ0eXBlIjoic2Vzc2lvbiJ9.ofunxaNpOUmW4U5ExJ2N2xvDG0JLWL30FlhTL0SlPBo",
+    "pwd": "",
+    "refresh_token": "",
+    "status": "available",
+    "fetched_at": "2026-08-08T14:40:51+08:00",
+    "api_message": "操作成功",
+    "raw": {
+      "account_info": null,
+      "card_key": "AI7E2B4FCECE1C4A17",
+      "email": "DashawnQuackenboss7015@hotmail.com",
+      "machine_id": "F05A1517-850F-3FD7-B073-C145AAD0C4DC",
+      "pwd": null,
+      "status": 1,
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhdXRoMHx1c2VyXzAxS1pCWTFRRFlKOTJaME1XQ0VXOTBINFg3IiwidGltZSI6IjE3ODYwMzMzMTUiLCJyYW5kb21uZXNzIjoiZDliMjRlMmUtOWRlZi00ZDk1IiwiZXhwIjoxNzkxMjE3MzE1LCJpc3MiOiJodHRwczovL2F1dGhlbnRpY2F0aW9uLmN1cnNvci5zaCIsInNjb3BlIjoib3BlbmlkIHByb2ZpbGUgZW1haWwgb2ZmbGluZV9hY2Nlc3MiLCJhdWQiOiJodHRwczovL2N1cnNvci5jb20iLCJ0eXBlIjoic2Vzc2lvbiJ9.ofunxaNpOUmW4U5ExJ2N2xvDG0JLWL30FlhTL0SlPBo",
+      "web_token": "user_01KZBY1QDYJ92Z0MWCEW90H4X7::eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhdXRoMHx1c2VyXzAxS1pCWTFRRFlKOTJaME1XQ0VXOTBINFg3IiwidGltZSI6IjE3ODYwMzMzMTUiLCJyYW5kb21uZXNzIjoiZDliMjRlMmUtOWRlZi00ZDk1IiwiZXhwIjoxNzkxMjE3MzE1LCJpc3MiOiJodHRwczovL2F1dGhlbnRpY2F0aW9uLmN1cnNvci5zaCIsInNjb3BlIjoib3BlbmlkIHByb2ZpbGUgZW1haWwgb2ZmbGluZV9hY2Nlc3MiLCJhdWQiOiJodHRwczovL2N1cnNvci5jb20iLCJ0eXBlIjoic2Vzc2lvbiJ9.ofunxaNpOUmW4U5ExJ2N2xvDG0JLWL30FlhTL0SlPBo"
+    }
+  }
+]
