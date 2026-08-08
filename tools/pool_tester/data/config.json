@@ -2,7 +2,7 @@
   "remember": true,
   "email": "somirk134@gmail.com",
   "interval": 60,
-  "interval_jitter": 0,
+  "interval_jitter": 20,
   "force_new": true,
   "force_full": false,
   "verbose_log": false

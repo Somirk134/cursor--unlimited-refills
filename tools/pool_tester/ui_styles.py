@@ -129,22 +129,30 @@ QLabel#StatusBadgeAvailable {
     background: #dcfce7;
     color: #166534;
     border: 1px solid #bbf7d0;
-    border-radius: 6px;
-    padding: 4px 10px;
+    border-radius: 14px;
+    padding: 0 8px;
     font-size: 12px;
     font-weight: 800;
-    min-width: 44px;
+}
+
+QLabel#StatusBadgeUsed {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fde68a;
+    border-radius: 14px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 800;
 }
 
 QLabel#StatusBadgeExpired, QLabel#StatusBadgeDefault {
     background: #f1f5f9;
     color: #64748b;
     border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    padding: 4px 10px;
+    border-radius: 14px;
+    padding: 0 8px;
     font-size: 12px;
     font-weight: 800;
-    min-width: 44px;
 }
 
 QLabel#QuotaLabel {
@@ -219,6 +227,10 @@ QFrame#IntervalConfigCard {
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
+}
+
+QFrame#PoolLogPanel {
+    margin-top: 4px;
 }
 
 QLabel#IntervalConfigTitle {
@@ -311,22 +323,32 @@ QPushButton#PrimaryBtn:hover {
     border-color: #1d4ed8;
 }
 
-QPushButton#DangerBtn, QPushButton#DangerTableBtn {
+QPushButton#DangerBtn, QPushButton#DangerTableBtn, QPushButton#AccountsDangerBtn {
     background: #fff1f2;
     color: #be123c;
     border-color: #fecdd3;
 }
 
-QPushButton#DangerBtn:hover, QPushButton#DangerTableBtn:hover {
+QPushButton#DangerBtn:hover, QPushButton#DangerTableBtn:hover, QPushButton#AccountsDangerBtn:hover {
     background: #ffe4e6;
 }
 
 QPushButton#TableBtn, QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary, QPushButton#DangerTableBtn {
-    min-height: 30px;
-    min-width: 56px;
-    padding: 4px 10px;
+    min-height: 24px;
+    min-width: 0px;
+    padding: 0 6px;
     font-size: 12px;
+    font-weight: 750;
     border-radius: 6px;
+}
+
+QPushButton#AccountsHeaderBtn, QPushButton#AccountsDangerBtn {
+    min-height: 38px;
+    min-width: 0px;
+    padding: 0 14px;
+    font-size: 13px;
+    font-weight: 800;
+    border-radius: 8px;
 }
 
 QPushButton#TableBtn {
@@ -391,12 +413,24 @@ QTextEdit, QTextEdit#DetailRawView {
 QTextEdit#PoolLogView {
     background: #0f172a;
     color: #cbd5e1;
-    border: 1px solid #dbe3ee;
+    border: 1px solid #1e293b;
     border-radius: 8px;
     padding: 10px 12px;
     font-family: Consolas, "Cascadia Mono", monospace;
     font-size: 12px;
-    line-height: 1.45;
+}
+
+QFrame#Panel QFrame#IntervalConfigCard QLabel#HintLabel {
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+QTableWidget {
+    background: #ffffff;
+    color: #172033;
+    selection-background-color: #dbeafe;
+    selection-color: #172033;
+    outline: none;
 }
 
 QTableWidget#AccountTable {
@@ -405,13 +439,50 @@ QTableWidget#AccountTable {
     border-radius: 8px;
     gridline-color: #edf2f7;
     color: #172033;
-    font-size: 12px;
-    selection-background-color: #eff6ff;
+    font-size: 13px;
+    selection-background-color: #dbeafe;
+    selection-color: #172033;
 }
 
 QTableWidget::item {
-    padding: 10px 8px;
+    color: #172033;
+    padding: 10px 14px;
     border-bottom: 1px solid #edf2f7;
+}
+
+QTableWidget::item:selected,
+QTableWidget::item:selected:active,
+QTableWidget::item:selected:!active {
+    background-color: #dbeafe;
+    color: #172033;
+}
+
+QTableWidget::item:hover {
+    background-color: #f8fafc;
+    color: #172033;
+}
+
+QTableWidget#AccountTable::item {
+    padding: 9px 12px;
+    border-bottom: 1px solid #edf2f7;
+    color: #172033;
+}
+
+QTableWidget#AccountTable::item:selected,
+QTableWidget#AccountTable::item:selected:active,
+QTableWidget#AccountTable::item:selected:!active {
+    background-color: #dbeafe;
+    color: #172033;
+}
+
+QTableWidget#AccountTable::item:hover {
+    background-color: #f8fafc;
+    color: #172033;
+}
+
+QTableWidget#AccountTable QWidget#TableStatusCell,
+QTableWidget#AccountTable QWidget#TableActionCell {
+    background: transparent;
 }
 
 QTableWidget QWidget {
@@ -423,8 +494,8 @@ QHeaderView::section {
     color: #64748b;
     border: none;
     border-bottom: 1px solid #dbe3ee;
-    padding: 8px;
-    font-size: 11px;
+    padding: 10px 12px;
+    font-size: 12px;
     font-weight: 800;
 }
 

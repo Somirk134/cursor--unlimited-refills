@@ -117,7 +117,7 @@ def _status_label(status: str) -> tuple[str, str]:
     if s in ("available", "ok", "ready"):
         return "可用", "StatusBadgeAvailable"
     if s in ("used", "disabled", "bad"):
-        return "已用", "StatusBadgeExpired"
+        return "已用", "StatusBadgeUsed"
     return status or "—", "StatusBadgeDefault"
 
 
@@ -720,37 +720,45 @@ class MainWindow(QMainWindow):
         bh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         bh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         p.addWidget(self.backup_table, 1)
+        _apply_table_palette(self.backup_table)
 
         root.addWidget(panel, 1)
         self.backup_db_path_label.setText(db_path_display())
         return page
 
-    def _interval_field(self, label: str, widget: QWidget, hint: str) -> QWidget:
+    def _compact_interval_block(self, title: str, widget: QWidget, hint: str) -> QWidget:
         wrap = QWidget()
         lay = QVBoxLayout(wrap)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        lbl = QLabel(label)
+        lay.setSpacing(8)
+        lbl = QLabel(title)
         lbl.setObjectName("FieldLabel")
-        lay.addWidget(lbl)
-        lay.addWidget(widget)
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        widget.setFixedHeight(38)
         hint_lbl = QLabel(hint)
         hint_lbl.setObjectName("HintLabel")
         hint_lbl.setWordWrap(True)
+        lay.addWidget(lbl)
+        lay.addWidget(widget)
         lay.addWidget(hint_lbl)
+        lay.addStretch(1)
         return wrap
 
     def _build_page_pool(self) -> QWidget:
         page = QWidget()
         root = QVBoxLayout(page)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(16)
+        root.setSpacing(14)
         root.addWidget(self._page_header("号池切号", "从号池拉取账号保存，或直接切号登录 Cursor。"))
 
-        split = QHBoxLayout()
-        split.setSpacing(16)
+        top_row = QWidget()
+        top_row.setObjectName("PoolTopRow")
+        top_lay = QHBoxLayout(top_row)
+        top_lay.setContentsMargins(0, 0, 0, 0)
+        top_lay.setSpacing(16)
 
         switch_panel = self._panel()
+        switch_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         sp = switch_panel.layout()
         title = QLabel("Cursor 切号")
         title.setObjectName("AuthSectionTitle")
@@ -775,8 +783,10 @@ class MainWindow(QMainWindow):
         sp.addWidget(self.switch_pool_btn)
         sp.addWidget(self.switch_cooldown_bar)
         sp.addWidget(self.switch_status)
+        sp.addStretch(1)
 
         fetch_panel = self._panel()
+        fetch_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         fp = fetch_panel.layout()
         title2 = QLabel("号池拉取")
         title2.setObjectName("AuthSectionTitle")
@@ -785,7 +795,7 @@ class MainWindow(QMainWindow):
         interval_card.setObjectName("IntervalConfigCard")
         interval_lay = QVBoxLayout(interval_card)
         interval_lay.setContentsMargins(14, 12, 14, 12)
-        interval_lay.setSpacing(12)
+        interval_lay.setSpacing(10)
 
         interval_title = QLabel("定时配置")
         interval_title.setObjectName("IntervalConfigTitle")
@@ -796,28 +806,27 @@ class MainWindow(QMainWindow):
         self.interval_spin.setRange(5, 3600)
         self.interval_spin.setSuffix(" 秒")
         self.interval_spin.setValue(60)
-        self.interval_spin.setMinimumWidth(140)
-        self.interval_spin.setFixedHeight(38)
 
         self.interval_jitter_spin = QSpinBox()
         self.interval_jitter_spin.setObjectName("IntervalSpinBox")
         self.interval_jitter_spin.setRange(0, 600)
         self.interval_jitter_spin.setSuffix(" 秒")
         self.interval_jitter_spin.setValue(0)
-        self.interval_jitter_spin.setMinimumWidth(140)
-        self.interval_jitter_spin.setFixedHeight(38)
         self.interval_jitter_spin.setToolTip("在基础间隔上额外随机等待 0~N 秒（N 为上限，每次随机，非固定值）")
 
-        interval_lay.addWidget(self._interval_field(
+        interval_fields = QHBoxLayout()
+        interval_fields.setSpacing(12)
+        interval_fields.addWidget(self._compact_interval_block(
             "基础间隔",
             self.interval_spin,
-            "两次定时拉取之间的最短等待时间。",
-        ))
-        interval_lay.addWidget(self._interval_field(
+            "两次拉取之间的最短等待。",
+        ), 1)
+        interval_fields.addWidget(self._compact_interval_block(
             "随机上限",
             self.interval_jitter_spin,
-            "每次在基础间隔上再随机增加 0~N 秒（N 为上限，例如设 20 则每次随机 0~20 秒）。",
-        ))
+            "每次再随机 0~N 秒（N 为上限）。",
+        ), 1)
+        interval_lay.addLayout(interval_fields)
         self.interval_spin.valueChanged.connect(lambda _=None: self._save_settings())
         self.interval_jitter_spin.valueChanged.connect(lambda _=None: self._save_settings())
 
@@ -850,11 +859,16 @@ class MainWindow(QMainWindow):
         fp.addLayout(btns)
         fp.addWidget(self.fetch_progress)
         fp.addWidget(self.fetch_status)
+        fp.addStretch(1)
 
-        split.addWidget(switch_panel, 1)
-        split.addWidget(fetch_panel, 1)
-        root.addLayout(split, 2)
+        top_lay.addWidget(switch_panel, 1)
+        top_lay.addWidget(fetch_panel, 1)
+        root.addWidget(top_row, 3)
 
+        log_panel = self._panel()
+        log_panel.setObjectName("PoolLogPanel")
+        log_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        lp = log_panel.layout()
         log_head = QHBoxLayout()
         log_title = QLabel("运行日志")
         log_title.setObjectName("AuthSectionTitle")
@@ -863,15 +877,17 @@ class MainWindow(QMainWindow):
         log_head.addWidget(log_title)
         log_head.addStretch(1)
         log_head.addWidget(clear_pool_log_btn)
-        root.addLayout(log_head)
+        lp.addLayout(log_head)
 
         self.pool_log_view = QTextEdit()
         self.pool_log_view.setObjectName("PoolLogView")
         self.pool_log_view.setReadOnly(True)
-        self.pool_log_view.setMinimumHeight(140)
+        self.pool_log_view.setMinimumHeight(110)
+        self.pool_log_view.setMaximumHeight(220)
         self.pool_log_view.setFont(QFont("Consolas", 10))
         self.pool_log_view.setPlaceholderText("拉取、切号、定时任务日志将显示在这里…")
-        root.addWidget(self.pool_log_view, 1)
+        lp.addWidget(self.pool_log_view, 1)
+        root.addWidget(log_panel, 2)
         return page
 
     def _build_page_accounts(self) -> QWidget:
@@ -880,11 +896,15 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
         header = QHBoxLayout()
+        header.setSpacing(10)
         header.addWidget(self._page_header("账号库", "本地保存的拉取账号，可一键登录 Cursor。"), 1)
         export_btn = QPushButton("导出 CSV")
+        export_btn.setObjectName("AccountsHeaderBtn")
+        export_btn.setFixedSize(104, 40)
         export_btn.clicked.connect(self._on_export)
         clear_btn = QPushButton("清空")
-        clear_btn.setObjectName("DangerBtn")
+        clear_btn.setObjectName("AccountsDangerBtn")
+        clear_btn.setFixedSize(72, 40)
         clear_btn.clicked.connect(self._on_clear_accounts)
         header.addWidget(export_btn)
         header.addWidget(clear_btn)
@@ -902,16 +922,20 @@ class MainWindow(QMainWindow):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setWordWrap(False)
         header_view = self.table.horizontalHeader()
         header_view.setStretchLastSection(False)
+        header_view.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 72)
-        self.table.setColumnWidth(3, 108)
-        self.table.setColumnWidth(4, 292)
+        self.table.setColumnWidth(1, 86)
+        self.table.setColumnWidth(2, 170)
+        self.table.setColumnWidth(4, 250)
+        _apply_table_palette(self.table)
         root.addWidget(self.table, 1)
         return page
 
@@ -1247,43 +1271,40 @@ class MainWindow(QMainWindow):
         badge = QLabel(text)
         badge.setObjectName(obj)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedHeight(26)
-        badge.setMinimumWidth(48)
+        badge.setFixedSize(56, 28)
         wrap = QWidget()
+        wrap.setObjectName("TableStatusCell")
         lay = QHBoxLayout(wrap)
-        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setContentsMargins(10, 8, 10, 8)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(badge)
         return wrap
 
     def _make_table_action_buttons(self, acc: dict) -> QWidget:
         wrap = QWidget()
+        wrap.setObjectName("TableActionCell")
+        wrap.setMinimumWidth(238)
         lay = QHBoxLayout(wrap)
-        lay.setContentsMargins(6, 4, 6, 4)
-        lay.setSpacing(6)
+        lay.setContentsMargins(5, 4, 5, 4)
+        lay.setSpacing(5)
         detail = QPushButton("详情")
         detail.setObjectName("TableBtnDetail")
-        detail.setFixedHeight(30)
-        detail.setMinimumWidth(56)
+        detail.setFixedSize(54, 28)
         detail.clicked.connect(lambda _=None, a=acc: self._show_account_detail(a))
         login = QPushButton("登录")
         login.setObjectName("TableBtn")
-        login.setFixedHeight(30)
-        login.setMinimumWidth(56)
+        login.setFixedSize(54, 28)
         login.clicked.connect(lambda _=None, a=acc: self._on_switch_local(a))
         copy = QPushButton("复制")
         copy.setObjectName("TableBtnSecondary")
-        copy.setFixedHeight(30)
-        copy.setMinimumWidth(56)
+        copy.setFixedSize(54, 28)
         copy.clicked.connect(lambda _=None, a=acc: self._copy_token(a))
         delete = QPushButton("删除")
         delete.setObjectName("DangerTableBtn")
-        delete.setFixedHeight(30)
-        delete.setMinimumWidth(56)
+        delete.setFixedSize(54, 28)
         delete.clicked.connect(lambda _=None, aid=acc.get("id", ""): self._delete_row(aid))
         for btn in (detail, login, copy, delete):
             lay.addWidget(btn)
-        lay.addStretch(1)
         return wrap
 
     def _show_account_detail(self, acc: dict) -> None:
@@ -1295,13 +1316,16 @@ class MainWindow(QMainWindow):
         self.table.setVisible(bool(accounts))
         self.table.setRowCount(len(accounts))
         for row, acc in enumerate(accounts):
-            self.table.setRowHeight(row, 48)
+            self.table.setRowHeight(row, 58)
             email = acc.get("email", "")
             fetched = _format_fetched_at(acc.get("fetched_at", ""))
-            message = _truncate_text(acc.get("api_message", "") or "—", 16)
+            message = _truncate_text(acc.get("api_message", "") or "—", 22)
             for col, value in ((0, email), (2, fetched), (3, message)):
                 item = QTableWidgetItem(value)
                 item.setToolTip(email if col == 0 else str(acc.get("api_message") or value))
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+                )
                 self.table.setItem(row, col, item)
             self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
             self.table.setCellWidget(row, 4, self._make_table_action_buttons(acc))
@@ -1624,11 +1648,22 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def _apply_table_palette(table: QTableWidget) -> None:
+    """确保选中行使用浅蓝底 + 深色字，避免系统主题把选中文字洗白。"""
+    pal = table.palette()
+    pal.setColor(QPalette.ColorRole.Highlight, QColor("#dbeafe"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#172033"))
+    pal.setColor(QPalette.ColorRole.Text, QColor("#172033"))
+    table.setPalette(pal)
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     palette = app.palette()
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#6b7280"))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor("#dbeafe"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#172033"))
     app.setPalette(palette)
     win = MainWindow()
     win.show()
