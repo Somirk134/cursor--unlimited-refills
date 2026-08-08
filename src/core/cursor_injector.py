@@ -21,6 +21,8 @@ _EXTHOST_FP_START = '/*wxEhS*/'
 _EXTHOST_FP_END = '/*wxEhE*/'
 _PRODUCT_TIPS_P6E_OLD = 'function p6E({clientVersion:n,minClientVersion:e}){if(e.trim().length===0)return!1;const t=e.trim();try{const i=Cdi(t);if(i!==null){const o=Xnw(i);if(o!==null&&o.prerelease.length>0)return o9s(n,i,{includePrerelease:!0})}const r=eiw(t),s=Cdi(r??t);return s===null?!1:Mnm(n,`>=${s}-0`,{includePrerelease:!0})}catch{return!1}}'
 _PRODUCT_TIPS_P6E_NEW = 'function p6E({clientVersion:n,minClientVersion:e=""}){const t=String(e).trim();if(t.length===0)return!1;try{const i=Cdi(t);if(i!==null){const o=Xnw(i);if(o!==null&&o.prerelease.length>0)return o9s(n,i,{includePrerelease:!0})}const r=eiw(t),s=Cdi(r??t);return s===null?!1:Mnm(n,`>=${s}-0`,{includePrerelease:!0})}catch{return!1}}'
+_PRODUCT_TIPS_U6E_OLD = 'function u6E(n){return n.map(e=>({...e,text:e.text.trim()})).filter(e=>e.targetSurfaces.includes("glass")&&e.text.length>0)}'
+_PRODUCT_TIPS_U6E_NEW = 'function u6E(n){return (Array.isArray(n)?n:[]).map(e=>({...e,text:String(e?.text??"").trim()})).filter(e=>Array.isArray(e.targetSurfaces)&&e.targetSurfaces.includes("glass")&&e.text.length>0)}/*wxTipsGuard*/'
 _PRODUCT_TIPS_F6E_OLD = 'function f6E(n,e){const t=e&&n.devIntervalMs!==void 0?n.devIntervalMs:n.intervalMs;return Math.max(a6E,t)}'
 _PRODUCT_TIPS_F6E_NEW = 'function f6E(n,e){const t=e&&n?.devIntervalMs!==void 0?n.devIntervalMs:n?.intervalMs??a6E;return Math.max(a6E,t)}/*wxTipsGuard*/'
 _PRODUCT_TIPS_G6E_OLD = 'a=RY0("tips"),u=RY0("config");let d;n[0]!==t.isBuilt||n[1]!==i.version||n[2]!==u.minClientVersion?(d=!t.isBuilt||p6E({clientVersion:i.version,minClientVersion:u.minClientVersion}),n[0]=t.isBuilt,n[1]=i.version,n[2]=u.minClientVersion,n[3]=d):d=n[3];'
@@ -80,6 +82,7 @@ def _apply_product_tips_guard_patch(content: str) -> tuple[str, list[str]]:
     results = []
     for patch_id, search, replace in (
         ('tips_p6e', _PRODUCT_TIPS_P6E_OLD, _PRODUCT_TIPS_P6E_NEW),
+        ('tips_u6e', _PRODUCT_TIPS_U6E_OLD, _PRODUCT_TIPS_U6E_NEW),
         ('tips_f6e', _PRODUCT_TIPS_F6E_OLD, _PRODUCT_TIPS_F6E_NEW),
         ('tips_g6e', _PRODUCT_TIPS_G6E_OLD, _PRODUCT_TIPS_G6E_NEW),
     ):
@@ -818,6 +821,7 @@ class CursorInjector:
         if _ANTHROPIC_PATCH_NEW in content:
             content = content.replace(_ANTHROPIC_PATCH_NEW, _ANTHROPIC_PATCH_OLD)
         content = content.replace(_PRODUCT_TIPS_P6E_NEW, _PRODUCT_TIPS_P6E_OLD)
+        content = content.replace(_PRODUCT_TIPS_U6E_NEW, _PRODUCT_TIPS_U6E_OLD)
         content = content.replace(_PRODUCT_TIPS_F6E_NEW, _PRODUCT_TIPS_F6E_OLD)
         content = content.replace(_PRODUCT_TIPS_G6E_NEW, _PRODUCT_TIPS_G6E_OLD)
         content = _remove_between(content, '/*wxFetchIntercept*/', '/*wxFetchInterceptEnd*/')
