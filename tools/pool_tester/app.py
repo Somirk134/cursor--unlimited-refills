@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import random
 import sys
 import threading
 from datetime import datetime
@@ -62,6 +63,7 @@ from config_bundle import (
     reset_device_code,
 )
 from switch_bridge import SwitchBridge, SwitchOutcome
+from seamless_bootstrap import sync_seamless_config, wire_seamless_server
 from ui_styles import APP_STYLESHEET
 
 from api.client import ApiClient
@@ -268,6 +270,8 @@ class ApiWorker(QObject):
 
 
 class MainWindow(QMainWindow):
+    auto_switch_sig = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle('号池拉取 & 切号测试工具')
@@ -280,6 +284,7 @@ class MainWindow(QMainWindow):
         self.worker.switcher = self.switcher
 
         self._poll_timer = QTimer(self)
+        self._poll_timer.setSingleShot(True)
         self._poll_timer.timeout.connect(self._on_poll_tick)
         self._switch_cooldown_timer = QTimer(self)
         self._switch_cooldown_timer.timeout.connect(self._on_switch_cooldown_tick)
@@ -307,13 +312,28 @@ class MainWindow(QMainWindow):
 
     def _start_seamless_server(self) -> None:
         try:
-            from core.seamless_server import set_api_client, start_server
-            set_api_client(self.api)
-            err = start_server()
+            err = wire_seamless_server(self.api, on_switch=self._emit_auto_switched)
             if err:
                 print(f'[pool_tester] seamless_server: {err}')
         except Exception as e:
             print(f'[pool_tester] seamless_server start failed: {e}')
+
+    def _emit_auto_switched(self, email: str) -> None:
+        self.auto_switch_sig.emit(email)
+
+    @Slot(str)
+    def _on_auto_switched(self, email: str) -> None:
+        self._append_log(f'【自动换号】已切换至 {email}')
+        self.switch_status.setText(f'自动换号成功: {email}')
+        self._refresh_inject_status()
+
+    def _sync_seamless_auto_switch(self) -> None:
+        if not self.api.is_logged_in:
+            return
+        try:
+            sync_seamless_config(self.api, log=self._append_log)
+        except Exception as e:
+            self._append_log(f'【自动换号】同步配置失败: {e}')
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -735,7 +755,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.switch_status)
 
         cooldown_hint = QLabel(
-            f'切号成功后强制冷却 {SWITCH_COOLDOWN_SECONDS} 秒，期间无法再次切号，用于降低风控风险。'
+            f'切号成功后强制冷却 {SWITCH_COOLDOWN_SECONDS} 秒。'
+            '已注入 Cursor 时，429/限流由主程序 seamless 自动换号（与助手一致）。'
         )
         cooldown_hint.setObjectName('InfoBanner')
         cooldown_hint.setWordWrap(True)
@@ -759,6 +780,14 @@ class MainWindow(QMainWindow):
         self.interval_spin.setSuffix(' 秒')
         self.interval_spin.setFixedWidth(110)
         row1.addWidget(self.interval_spin)
+        row1.addWidget(QLabel('+随机'))
+        self.interval_jitter_spin = QSpinBox()
+        self.interval_jitter_spin.setRange(0, 300)
+        self.interval_jitter_spin.setValue(15)
+        self.interval_jitter_spin.setSuffix(' 秒')
+        self.interval_jitter_spin.setFixedWidth(100)
+        self.interval_jitter_spin.setToolTip('在基础间隔上额外随机等待 0~N 秒，避免固定节奏被判定频繁')
+        row1.addWidget(self.interval_jitter_spin)
         self.force_new_cb = QCheckBox('force_new（强制新号）')
         row1.addWidget(self.force_new_cb)
         row1.addStretch()
@@ -791,7 +820,10 @@ class MainWindow(QMainWindow):
         self.fetch_status.setObjectName('HintLabel')
         layout.addWidget(self.fetch_status)
 
-        tip = QLabel('拉取结果保存到「账号库」，不会自动登录 Cursor。')
+        tip = QLabel(
+            '定时拉取仅保存到账号库，不登录 Cursor。'
+            'Cursor 内 429 自动换号走 seamless_server（需已注入）。'
+        )
         tip.setObjectName('HintLabel')
         layout.addWidget(tip)
 
@@ -904,6 +936,7 @@ class MainWindow(QMainWindow):
         self.worker.quota_done.connect(self._on_quota_done)
         self.worker.fetch_done.connect(self._on_fetch_done)
         self.worker.switch_done.connect(self._on_switch_done)
+        self.auto_switch_sig.connect(self._on_auto_switched)
 
     def _run_bg(self, fn, *args) -> None:
         threading.Thread(target=fn, args=args, daemon=True).start()
@@ -931,8 +964,9 @@ class MainWindow(QMainWindow):
         self.worker.api = self.api
         self.worker.switcher = self.switcher
         try:
-            from core.seamless_server import set_api_client
+            from core.seamless_server import set_api_client, set_on_switch_callback
             set_api_client(self.api)
+            set_on_switch_callback(self._emit_auto_switched)
         except Exception:
             pass
         self._device_activated = load_local_activated_flag()
@@ -1039,6 +1073,7 @@ class MainWindow(QMainWindow):
         if load_local_activated_flag():
             self._append_log('本地标记: 本机曾激活过，正在向服务端确认…')
         self._refresh_inject_status()
+        self._sync_seamless_auto_switch()
         if self.api.is_logged_in:
             self._on_init()
             self._on_quota()
@@ -1094,6 +1129,7 @@ class MainWindow(QMainWindow):
         update_auth_state_from_init(d)
         save_local_activated_flag(activated)
         self._update_auth_ui()
+        self._sync_seamless_auto_switch()
         self._append_log(format_init_summary(raw))
         self._log_json(raw)
 
@@ -1108,6 +1144,7 @@ class MainWindow(QMainWindow):
             self.remember_cb.setChecked(True)
             self._set_email_field(cfg.get('email', ''))
         self.interval_spin.setValue(int(cfg.get('interval', 60) or 60))
+        self.interval_jitter_spin.setValue(int(cfg.get('interval_jitter', 15) or 0))
         self.force_new_cb.setChecked(bool(cfg.get('force_new', False)))
         self.force_full_cb.setChecked(bool(cfg.get('force_full', False)))
         self.verbose_log_cb.setChecked(bool(cfg.get('verbose_log', False)))
@@ -1117,6 +1154,7 @@ class MainWindow(QMainWindow):
             'remember': self.remember_cb.isChecked(),
             'email': self.email_input.text().strip() if self.remember_cb.isChecked() else '',
             'interval': self.interval_spin.value(),
+            'interval_jitter': self.interval_jitter_spin.value(),
             'force_new': self.force_new_cb.isChecked(),
             'force_full': self.force_full_cb.isChecked(),
             'verbose_log': self.verbose_log_cb.isChecked(),
@@ -1236,6 +1274,7 @@ class MainWindow(QMainWindow):
         self._update_auth_ui()
         self._save_settings()
         if ok:
+            self._sync_seamless_auto_switch()
             self._on_init()
             self._on_quota()
 
@@ -1310,6 +1349,23 @@ class MainWindow(QMainWindow):
             self.chip_quota.setText(f'{remain}/{total}')
         self._update_auth_ui()
 
+    def _poll_wait_seconds(self) -> tuple[int, int, int]:
+        """返回 (总等待秒数, 基础间隔, 随机附加秒数)。"""
+        base = self.interval_spin.value()
+        jitter_max = self.interval_jitter_spin.value()
+        extra = random.randint(0, jitter_max) if jitter_max > 0 else 0
+        return base + extra, base, extra
+
+    def _schedule_next_poll(self) -> None:
+        if not self._poll_running:
+            return
+        total, base, extra = self._poll_wait_seconds()
+        self._poll_timer.start(total * 1000)
+        if extra:
+            self._append_log(f'下次拉取: {total}s 后（基础 {base}s + 随机 {extra}s）')
+        else:
+            self._append_log(f'下次拉取: {total}s 后')
+
     def _on_fetch_once(self) -> None:
         if not self._require_ready():
             return
@@ -1324,15 +1380,18 @@ class MainWindow(QMainWindow):
             return
         if not self._require_ready():
             return
-        sec = self.interval_spin.value()
-        self._poll_timer.start(sec * 1000)
         self._poll_running = True
         self.poll_btn.setText('停止拉取')
-        self._append_log(f'开始定时拉取，间隔 {sec}s（仅保存，不自动切号）')
+        base = self.interval_spin.value()
+        jitter = self.interval_jitter_spin.value()
+        jitter_hint = f'，随机 +0~{jitter}s' if jitter else ''
+        self._append_log(f'开始定时拉取，基础间隔 {base}s{jitter_hint}（仅保存，不自动切号）')
         self._save_settings()
         self._do_fetch(notify=False)
 
     def _on_poll_tick(self) -> None:
+        if not self._poll_running:
+            return
         self._do_fetch(notify=False)
 
     def _do_fetch(self, *, notify: bool = True) -> None:
@@ -1386,6 +1445,8 @@ class MainWindow(QMainWindow):
                 )
                 self._goto_page(3)
         self._on_quota()
+        if self._poll_running:
+            self._schedule_next_poll()
 
     def _update_switch_pool_btn(self) -> None:
         base_text = '从号池获取并登录 Cursor'
