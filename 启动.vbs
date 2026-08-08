@@ -1,6 +1,6 @@
 Option Explicit
 
-Dim shell, fso, root, runPy, pythonw, localBase, progFiles, versions, v, folder
+Dim shell, fso, root, runPy, pythonw
 
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -11,16 +11,15 @@ shell.CurrentDirectory = root
 
 pythonw = FindPythonw()
 If pythonw = "" Then
-    MsgBox "未找到 Python。" & vbCrLf & vbCrLf & _
-           "请安装 Python 3 并勾选 Add to PATH，" & vbCrLf & _
-           "或双击 run.pyw / 启动(调试).bat 排查。", vbCritical, "号池测试工具"
+    MsgBox "Python not found." & vbCrLf & vbCrLf & "Install Python 3, or double-click run.pyw / debug-start.bat", vbCritical, "Pool Tester"
     WScript.Quit 1
 End If
 
 shell.Run Quote(pythonw) & " " & Quote(runPy), 0, False
 
 Function FindPythonw()
-    Dim p, proc, line
+    Dim p, v, folder, localBase, progFiles
+    Dim versions, i
 
     p = TryWhere("pythonw")
     If p <> "" And fso.FileExists(p) Then
@@ -32,7 +31,8 @@ Function FindPythonw()
     progFiles = shell.ExpandEnvironmentStrings("%ProgramFiles%")
     versions = Array("313", "312", "311", "310", "39", "38")
 
-    For Each v In versions
+    For i = 0 To UBound(versions)
+        v = versions(i)
         p = localBase & "\Python" & v & "\pythonw.exe"
         If fso.FileExists(p) Then
             FindPythonw = p
@@ -83,15 +83,15 @@ End Function
 
 Function TryPyLauncherPythonw()
     On Error Resume Next
-    Dim proc, pyExe, pyDir
-    Set proc = shell.Exec("py -3 -c ""import sys,os;print(os.path.join(os.path.dirname(sys.executable),'pythonw.exe'))""")
+    Dim proc, pyExe
+    Set proc = shell.Exec("py -3 -c ""import sys; print(sys.executable)""")
     Do While proc.Status = 0
         WScript.Sleep 30
     Loop
     If proc.ExitCode = 0 Then
         pyExe = Trim(proc.StdOut.ReadLine())
-        If fso.FileExists(pyExe) Then
-            TryPyLauncherPythonw = pyExe
+        If pyExe <> "" Then
+            TryPyLauncherPythonw = Replace(pyExe, "python.exe", "pythonw.exe")
             Exit Function
         End If
     End If

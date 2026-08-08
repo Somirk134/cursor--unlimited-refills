@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from core.cursor_db_backup import (
     backup_all_conversations,
+    delete_conversation_backup,
     human_size,
     import_conversation_backup,
     list_backups,
@@ -36,3 +37,7 @@ def run_backup() -> tuple[bool, str]:
 
 def run_restore(filename: str | None = None) -> tuple[bool, str]:
     return import_conversation_backup(filename)
+
+
+def run_delete(filename: str) -> tuple[bool, str]:
+    return delete_conversation_backup(filename)

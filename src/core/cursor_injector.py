@@ -1,9 +1,4 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\cursor_injector.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-# ***<module>: Failure: Compilation Error
 """Cursor JS 注入器 — 修改 workbench.desktop.main.js 实现无感换号"""
 from __future__ import annotations
 import json
@@ -25,8 +20,7 @@ _EXTHOST_FP_MARKER = b'/*wxEhS*/'
 _EXTHOST_FP_START = '/*wxEhS*/'
 _EXTHOST_FP_END = '/*wxEhE*/'
 def _build_exthost_fingerprint_hook() -> str:
-    """ExtHost 网络层 hook（对齐续杯助手做法）：\n\n    对发往 Cursor API 的每个请求（http2/https/http/fetch）做两件事：\n      1. 读 wx_token.txt（500ms 缓存），强制写 `authorization: Bearer <token>`\n         —— 治本\"换号后仍 limit\"：不论 Cursor 内存里缓存哪个 token，出网即用\n         wx_token.txt 里的最新账号 token。文件不存在/为空时不覆盖（用 Cursor 自身）。\n      2. 读 wx_eh_map.json，把 header/body 里的旧 machineId/macMachineId 替换成新值。\n    """
-    # ***<module>._build_exthost_fingerprint_hook: Failure: Compilation Error
+    """ExtHost 网络层 hook：\n\n    对发往 Cursor API 的每个请求（http2/https/http/fetch）做两件事：\n      1. 读 wx_token.txt（500ms 缓存），强制写 `authorization: Bearer <token>`\n         —— 治本\"换号后仍 limit\"：不论 Cursor 内存里缓存哪个 token，出网即用\n         wx_token.txt 里的最新账号 token。文件不存在/为空时不覆盖（用 Cursor 自身）。\n      2. 读 wx_eh_map.json，把 header/body 里的旧 machineId/macMachineId 替换成新值。\n    """
     try:
         from version import APP_VERSION as v
     except Exception:
@@ -40,7 +34,6 @@ INJECT_VERSION = _APP_VERSION
 _INJECT_VERSION_RE = re.compile(b'/\\*wxv=([0-9][0-9.]*)\\*/')
 def _apply_regex_patches(content: str) -> tuple[str, list[str]]:
     """对 JS 内容应用所有正则补丁。返回 (修改后内容, 结果列表)。"""
-    # ***<module>._apply_regex_patches: Failure detected at line number 12 and instruction offset 14: Different bytecode
     results = []
     for patch in _REGEX_PATCHES:
         new_content, count = re.subn(patch['pattern'], patch['replace'], content, count=1)
@@ -54,7 +47,6 @@ _CSUM_MARKER = '/*wxCsum*/'
 _CSUM_PATTERN = re.compile('(' + _V + ')\\.header\\.set\\(\"x-cursor-checksum\",(' + _V + ')===void 0\\?`\\$\\{(' + _V + ')\\}\\$\\{(' + _V + ')\\}`:`\\$\\{' + _V + '\\}\\$\\{' + _V + '\\}/\\$\\{' + _V + '\\}`\\)')
 def _build_csum_replacement(m: 're.Match') -> str:
     """根据捕获到的 minified 变量名重建为「现读 window.store」版本。"""
-    # ***<module>._build_csum_replacement: Failure: Compilation Error
     req = m.group(1)
     mac = m.group(2)
     prefix = m.group(3)
@@ -84,7 +76,6 @@ def _cursor_install_root() -> str | None:
     from core.cursor_process import _cursor_install_root as _detect
     return _detect()
 def _find_workbench_js() -> str | None:
-    # irreducible cflow, using cdg fallback
     """定位 workbench.desktop.main.js 的完整路径。\n\n    先走严格检测（标准安装路径 / 用户手动指定）；若失败，则回退到与顶部\n    安装状态同一套的广搜（注册表 / 进程 / 扫盘，见 cursor_patch.find_install）。\n    这样可避免「上面已检测到 Cursor、点注入却提示未找到」的口径不一致。\n    """
     try:
         res_root = _cursor_install_root()
@@ -102,7 +93,6 @@ def _find_workbench_js() -> str | None:
         pass
     return None
 def _find_exthost_js() -> str | None:
-    # irreducible cflow, using cdg fallback
     """定位 extensionHostProcess.js 的完整路径（与 workbench 同样的广搜回退）"""
     try:
         res_root = _cursor_install_root()
@@ -128,15 +118,12 @@ _INJECT1_CODE = '/*i1s*/;(function(e){try{if(!window.store&&e&&typeof e.get===\'
 _INJECT2_CODE = '/*i2s*//*wxv=' + INJECT_VERSION + '*/try{if(window.__csSeamlessRunning){throw \"__cs_dup\";}window.__csSeamlessRunning=true;var _lastAppliedToken=(window.store&&window.store.get(\"cursorAuth/accessToken\",-1))||\"\";var _lastNotifiedEmail=\"\";var _lastMachineIdsRev=-1;var _csMap=[];var _gSwitching=false,_gLastSuccess=0,_gConsecFail=0;var _gPostSwitchUntil=0;var _gBaseCooldown=30000,_gMaxCooldown=90000;var _gResetting=false;var _LIMIT_HINT_MSG=\"若换号成功但对话仍提示 limit：请先新开 Agent 对话；仍不行请在助手中「还原 Cursor」后再「获取账号并登录」。\";var _autoSwitchEnabled=false;var _origFetch=window.fetch;var _csPorts=[14520,14521,14522,14523,14524];var _csPort=14520;var _csNeedResolve=true;function _csUrl(p){return \"http://127.0.0.1:\"+_csPort+p;}async function _csResolveBase(){for(var _ci=0;_ci<_csPorts.length;_ci++){var _cp=_csPorts[_ci];try{var _cr=await _origFetch(\"http://127.0.0.1:\"+_cp+\"/api/ping\",{signal:AbortSignal.timeout(800)});if(_cr.ok){var _cd=await _cr.json();if(_cd&&_cd.service===\"wuxian-assistant\"){_csPort=_cp;_csNeedResolve=false;try{console.log(\"[CursorSeamless] resolved port:\",_cp);}catch(_){}return true;}}}catch(_ce){}}_csNeedResolve=true;return false;}function _switchCooldown(){if(_gConsecFail<=0)return _gBaseCooldown;return Math.min(_gBaseCooldown*Math.pow(2,_gConsecFail),_gMaxCooldown);}function _doSwitch(reason,extra){if(!_autoSwitchEnabled)return;if(_gSwitching)return;if(String(reason||\"\").indexOf(\"limit\")>=0&&Date.now()<_gPostSwitchUntil){try{console.log(\"[CursorSeamless] skip auto-switch (post-switch grace)\");}catch(_){}return;}var now=Date.now();if(now-_gLastSuccess<_switchCooldown())return;_gSwitching=true;console.log(\'[CursorSeamless] \'+reason+\', auto-switching... (fails:\'+_gConsecFail+\')\');var _lid;if(window.$csLoading){_lid=window.$csLoading(\'检测到账号额度用尽，正在自动切换账号（约需数秒，请勿手动操作）…\');}var _body={reason:String(reason||\"\")};try{if(extra&&typeof extra===\"object\"){if(extra.url)_body.url=String(extra.url).substring(0,300);if(extra.status)_body.status=extra.status;if(extra.snippet)_body.snippet=String(extra.snippet).substring(0,160);}}catch(_){}_origFetch(_csUrl(\'/api/auto-switch\'),{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify(_body),signal:AbortSignal.timeout(30000)}).then(function(r){return r.json()}).then(function(d){if(window.$csHideLoading&&_lid){window.$csHideLoading(_lid);}if(d.success){_gLastSuccess=Date.now();_gConsecFail=0;_gPostSwitchUntil=Date.now()+_POST_SWITCH_GRACE_MS;if(String(reason||\"\").indexOf(\"limit\")>=0){try{if(window.$csWarning){window.$csWarning(\"已自动换号。\"+_LIMIT_HINT_MSG,{duration:22000});}}catch(_lsh){}}}else if(d.expired){if(window.$csError){window.$csError(d.message||\"激活码已到期，请联系客服续费\",{duration:15000});}_gLastSuccess=Date.now()+120000;_gConsecFail=0;}else if(d.usage_gate){_gLastSuccess=Date.now();_gConsecFail=0;try{console.log(\"[CursorSeamless] usage gate skip: \"+(d.message||\"below threshold\"));}catch(_){}}else{_gConsecFail++;_gLastSuccess=Date.now();}_gSwitching=false;}).catch(function(e){if(window.$csHideLoading&&_lid){window.$csHideLoading(_lid);}_gConsecFail++;_gLastSuccess=Date.now();var _en=(e&&e.name)||\"Error\";var _em=(e&&e.message)||\"\";try{console.warn(\"[CursorSeamless] auto-switch fetch error:\",_en,_em);}catch(_){}if(_en!==\"TimeoutError\"&&_en!==\"AbortError\"){_csNeedResolve=true;}if(window.$csError){if(_en===\"TimeoutError\"){window.$csError(\"自动换号超时，服务器响应较慢，请稍后重试\",{duration:8000});}else if(_en!==\"AbortError\"){window.$csError(\"自动换号失败，请确保助手在后台运行 (\"+_en+\")\",{duration:10000});}}_gSwitching=false;});}var _lastNoLoginCheck=0;function _checkNoLogin(){if(!_autoSwitchEnabled)return;if(!window.store||_gSwitching)return;var t=window.store.get(\'cursorAuth/accessToken\',-1);if(t&&t!==\'\'&&t!==\'undefined\')return;var now=Date.now();if(now-_lastNoLoginCheck<5000)return;_lastNoLoginCheck=now;_lastAppliedToken=\"\";}setInterval(async()=>{try{if(!window.store)return;if(_csNeedResolve){try{await _csResolveBase();}catch(_re){}if(_csNeedResolve)return;}_checkNoLogin();var resp=await _origFetch(_csUrl(\'/api/get-token\'),{signal:AbortSignal.timeout(3000)});if(resp.ok){var data=await resp.json();if(!data.config){return;}_autoSwitchEnabled=!!data.config.auto_switch;if(!data.config.enabled){return;}if(data.machineIds&&data.machineIds.machineId){try{var _curMid=window.store.get(\'telemetry.machineId\',-1);if(data.machineIdsRev!==_lastMachineIdsRev||_curMid!==data.machineIds.machineId){_lastMachineIdsRev=data.machineIdsRev;if(data.machineIds.devDeviceId)window.store.set(\'telemetry.devDeviceId\',data.machineIds.devDeviceId,-1);window.store.set(\'telemetry.machineId\',data.machineIds.machineId,-1);if(data.machineIds.macMachineId)window.store.set(\'telemetry.macMachineId\',data.machineIds.macMachineId,-1);if(data.machineIds.sqmId)window.store.set(\'telemetry.sqmId\',data.machineIds.sqmId,-1);console.log(\"[CursorSeamless] machineIds aligned to store, rev=\"+data.machineIdsRev+\" mid=\"+data.machineIds.machineId);}}catch(_mie){}}if(Array.isArray(data.mappings)){_csMap=data.mappings;}if(!data.accessToken||data.accessToken===_lastAppliedToken){return;}_lastAppliedToken=data.accessToken;window.store.set(\'cursorAuth/accessToken\',data.accessToken,-1);if(data.refreshToken){window.store.set(\'cursorAuth/refreshToken\',data.refreshToken,-1);}if(data.email){window.store.set(\'cursorAuth/cachedEmail\',data.email,-1);}if(data.is_new&&data.machineIds){window.store.set(\'telemetry.devDeviceId\',data.machineIds.devDeviceId,-1);window.store.set(\'telemetry.machineId\',data.machineIds.machineId,-1);window.store.set(\'telemetry.macMachineId\',data.machineIds.macMachineId,-1);window.store.set(\'telemetry.sqmId\',data.machineIds.sqmId,-1);_origFetch(_csUrl(\"/api/ack-new\"),{method:\"POST\"}).catch(function(){});}if(data.email&&data.email!==_lastNotifiedEmail){_lastNotifiedEmail=data.email;if(window.$csSuccess){window.$csSuccess(\'账号已切换: \'+data.email);}}console.log(\'[CursorSeamless] Token applied:\',data.email);}}catch(e){if(e&&e.name===\"TypeError\"){_csNeedResolve=true;}if(e&&e.name!==\"AbortError\"&&e.name!==\"TypeError\"){console.warn(\'[CursorSeamless] Poll error:\',e);}}},1000);var _USAGE_POLL_MS=60000;setInterval(async()=>{try{if(!_autoSwitchEnabled)return;if(_gSwitching||_gResetting)return;if(Date.now()<_gPostSwitchUntil)return;if(_csNeedResolve)return;var r=await _origFetch(_csUrl(\"/api/check-usage\"),{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:\"{}\",signal:AbortSignal.timeout(15000)});if(!r.ok)return;var d=await r.json();if(d&&d.should_switch){var _p=(typeof d.percent===\"number\")?d.percent.toFixed(0)+\"%\":(d.status||\"\");try{console.log(\"[CursorSeamless] usage poll -> switch (\"+_p+\")\");}catch(_){}_doSwitch(\"usage-poll \"+_p,{status:d.status,snippet:\"percent=\"+_p});}}catch(e){if(e&&e.name===\"TypeError\"){_csNeedResolve=true;}}},_USAGE_POLL_MS);var _RL_POLL_MS=2000;setInterval(async()=>{try{if(!_autoSwitchEnabled)return;if(_gSwitching||_gResetting)return;if(Date.now()<_gPostSwitchUntil)return;if(_csNeedResolve)return;var r=await _origFetch(_csUrl(\"/api/ratelimit-check\"),{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:\"{}\",signal:AbortSignal.timeout(4000)});if(!r.ok)return;var d=await r.json();if(d&&d.should_switch){try{console.log(\"[CursorSeamless] ratelimit flag -> switch\");}catch(_){}_doSwitch(\"usage-poll rate_limited\",{status:\"rate_limited\",snippet:\"ratelimit-flag\"});}}catch(e){if(e&&e.name===\"TypeError\"){_csNeedResolve=true;}}},_RL_POLL_MS);var _POST_SWITCH_GRACE_MS=90000;function _csIsCursor(u){return !!u&&(u.indexOf(\"cursor.sh\")>=0||u.indexOf(\"cursor.com\")>=0||u.indexOf(\"cursor.so\")>=0);}function _csSR(s){if(typeof s!==\"string\"||!_csMap.length)return s;var out=s;for(var _i=0;_i<_csMap.length;_i++){var m=_csMap[_i];if(m&&typeof m.old===\"string\"&&typeof m.new===\"string\"&&out.indexOf(m.old)!==-1){out=out.split(m.old).join(m.new);}}return out;}function _csRewriteHeaders(h){try{if(!h)return h;if(typeof h.forEach===\"function\"&&typeof h.set===\"function\"){var ks=[];h.forEach(function(v,k){ks.push([k,v]);});for(var _j=0;_j<ks.length;_j++){var nv=_csSR(ks[_j][1]);if(nv!==ks[_j][1])h.set(ks[_j][0],nv);}return h;}if(Array.isArray(h)){for(var _a=0;_a<h.length;_a++){if(h[_a]&&typeof h[_a][1]===\"string\")h[_a][1]=_csSR(h[_a][1]);}return h;}if(typeof h===\"object\"){for(var _k in h){if(typeof h[_k]===\"string\")h[_k]=_csSR(h[_k]);}return h;}}catch(_){}return h;}window.fetch=async function(input,init){try{if(_csMap.length){var _u0=typeof input===\"string\"?input:(input&&typeof input.url===\"string\"?input.url:(input&&input.toString?input.toString():\"\"));if(_csIsCursor(_u0)){if(init&&init.headers){init.headers=_csRewriteHeaders(init.headers);}else if(input&&typeof input===\"object\"&&input.headers&&typeof input.headers.forEach===\"function\"){var _ch=false;var _nh=new Headers();input.headers.forEach(function(v,k){var nv=_csSR(v);if(nv!==v)_ch=true;_nh.set(k,nv);});if(_ch){try{input=new Request(input,{headers:_nh});}catch(_){}}}if(init&&typeof init.body===\"string\"){init.body=_csSR(init.body);}}}}catch(_ce){}var resp=await _origFetch.call(this,input,init);try{var url=typeof input===\'string\'?input:(input&&typeof input.url===\'string\'?input.url:(input&&input.toString?input.toString():\'\'));var _isCursor=url.indexOf(\'cursor.sh\')>=0||url.indexOf(\'cursor.com\')>=0||url.indexOf(\'cursor.so\')>=0;if(_isCursor&&(resp.status===401||resp.status===403||resp.status===429)){try{console.log(\'[CursorSeamless] HTTP \'+resp.status+\' \'+url+\' (audit only)\');}catch(_){}}}catch(_fe){}return resp;};setTimeout(function(){console.log(\"[CursorSeamless] Ready (API-only usage detection)\");},3000);}catch(_csErr){if(_csErr!==\"__cs_dup\"){console.error(\"[CursorSeamless] Init error:\",_csErr);}}/*i2e*/'
 def _needs_privilege(path: str) -> bool:
     """检测文件或其所在目录是否需要提权才能写入"""
-    # ***<module>._needs_privilege: Failure detected at line number 50 and instruction offset 14: Different bytecode
     parent = os.path.dirname(path)
     if os.access(parent, os.W_OK) and (not os.path.exists(path) or os.access(path, os.W_OK)):
             return False
     return True
 def _win_needs_privilege(path: str) -> bool:
-    # irreducible cflow, using cdg fallback
     """Windows 上判断是否需要 UAC 提权才能写入指定路径。\n\n    os.access 在 Windows 上对 ACL/UAC 不敏感（只看 read-only 位），经常误报\"可写\"。\n    这里实际尝试以 r+b 打开文件，捕获 PermissionError 来精确判断。\n    路径不存在时退化为父目录写探针。\n    """
-    # ***<module>._win_needs_privilege: Failure: Compilation Error
     if platform.system()!= 'Windows':
         return False
     else:
@@ -163,8 +150,7 @@ def _ps_quote(s: str) -> str:
     """PowerShell 单引号字符串转义：单引号 → 两个连续单引号"""
     return '\'' + (s or '').replace('\'', '\'\'') + '\''
 def _win_privileged_actions(actions):
-    """Windows: 在一次 UAC 弹窗内批量执行多个 copy 操作（避免给用户连弹两次）。\n\n    actions: 形如 [(src, dst), (src2, dst2), ...] 的列表，按顺序执行 Copy-Item。\n    任一步失败即整体退出（$ErrorActionPreference=\'Stop\'）。\n\n    用户在 UAC 弹窗点\"否\" → 外层 PowerShell 抛出 NativeCommand 错误，\n    本函数统一抛 PermissionError，调用方据此向用户展示\"已取消授权\"。\n    """
-    # ***<module>._win_privileged_actions: Failure detected at line number 72 and instruction offset 138: Different bytecode
+    """Windows: 在一次 UAC 弹窗内批量执行多个 copy 操作（避免给用户连弹两次）。\n\n    actions：形如 [(src, dst), (src2, dst2), ...] 的列表，按顺序执行 Copy-Item。\n    任一步失败即整体退出（$ErrorActionPreference=\'Stop\'）。\n\n    用户在 UAC 弹窗点\"否\" → 外层 PowerShell 抛出 NativeCommand 错误，\n    本函数统一抛 PermissionError，调用方据此向用户展示\"已取消授权\"。\n    """
     if not actions:
         return None
     else:
@@ -196,7 +182,6 @@ def _win_privileged_write(src: str, dst: str):
     _win_privileged_actions([(src, dst)])
 def _ensure_writable(path: str) -> tuple[bool, str]:
     """Linux 下若权限不足则通过 pkexec/sudo 提权。macOS 不走此函数。\n    返回 (success, error_message)。\n    """
-    # ***<module>._ensure_writable: Failure detected at line number 92 and instruction offset 14: Different bytecode
     parent = os.path.dirname(path)
     if os.access(parent, os.W_OK) and (not os.path.exists(path) or os.access(path, os.W_OK)):
             return (True, '')
@@ -229,7 +214,6 @@ def _ensure_writable(path: str) -> tuple[bool, str]:
                 return (False, '文件无写入权限，请以管理员身份运行本程序')
 def _mac_bak_path(js_path: str) -> str:
     """macOS 备份路径：存到 ~/.wuxian-assistant/ 避免 App Management 限制"""
-    # ***<module>._mac_bak_path: Failure detected at line number 124 and instruction offset 24: Different bytecode
     bak_dir = os.path.join(os.path.expanduser('~'), '.wuxian-assistant')
     os.makedirs(bak_dir, exist_ok=True)
     return os.path.join(bak_dir, 'workbench.desktop.main.js.bak')
@@ -243,7 +227,6 @@ def _mac_find_app_root(path: str) -> str:
     return ''
 def _mac_replace_file_in_app(src_file: str, target_path: str):
     """macOS: 将 src_file 原子替换到 target_path（必须在某个 .app Bundle 内）。\n\n    采用「整包副本 → 在副本里改 → 由内向外 ad-hoc 重签 → 原子替换」的策略，\n    绕过 macOS Sonoma/Sequoia 的 App Management TCC 拦截（即便 osascript 提权到\n    root，对 /Applications 内已识别 .app 的原地写仍会 EPERM）。\n\n    调用方需要保证 src_file 已经写好；本函数会通过 osascript 提权执行。\n    任何一步失败都会立即中断（&& 串联），失败时原 .app 保持不变，残留的\n    .wxtmp 目录会在下次调用时被清理。\n    """
-    # ***<module>._mac_replace_file_in_app: Failure: Different bytecode
     app_root = _mac_find_app_root(target_path)
     if not app_root:
         raise RuntimeError(f'未定位到 .app 根目录: {target_path}')
@@ -266,7 +249,6 @@ def _mac_privileged_write(src: str, dst: str):
     _mac_replace_file_in_app(src, dst)
 def _mac_inject_write(js_path: str, content: str, need_backup: bool):
     """macOS: 写入注入后的 JS 内容到 .app 内路径，走 App Management 安全路径。"""
-    # ***<module>._mac_inject_write: Failure: Compilation Error
     fd, tmp = tempfile.mkstemp(suffix='.js', prefix='cursor_inject_')
     try:
         with os.fdopen(fd, 'wb') as f:
@@ -307,8 +289,7 @@ def _clear_cache_safe():
     except Exception as e:
         print(f'[Injector] Cache clear failed: {e}')
 class CursorInjector:
-    # ***<module>.CursorInjector: Failure: Different bytecode
-    """管理 Cursor 的 JS 注入（分 Basic / Pro 两档）：\n\n      Basic（无感换号，inject(pro=False)）:\n        - i0           完整性检查绕过\n        - i1s..i1e     暴露 window.store + 通知系统\n        - i2s..i2e     Token 轮询 + fetch 状态码监测 + 无感换号\n\n      Pro（完整代理，inject(pro=True)）:\n        - Basic 的全部（i0 + i1 + i2）\n        - 域名替换     将 Cursor agent/API 域名替换为中继站域名\n        - 文本补丁     静态替换（token 上限 / 隐藏 upgrade toast / 抹付费提示）\n        - 正则补丁     isPure / tab completion / ext_verify 绕过\n\n      extensionHostProcess.js（Basic 无感 + Pro）:\n        - 指纹 hook     读 wx_eh_map.json，替换 Cursor API 请求里的旧 machineId（/*wxEhS*/）\n      extensionHostProcess.js（仅 Pro）:\n        - 域名替换     将 Cursor agent/API 域名替换为中继站域名\n        - 正则补丁     ext_verify 绕过\n    """
+    """管理 Cursor 的 JS 注入（分基础档与完整档）：\n\n      基础档（无感换号，inject(pro=False)）：\n        - i0           完整性检查绕过\n        - i1s..i1e     暴露 window.store + 通知系统\n        - i2s..i2e     Token 轮询 + fetch 状态码监测 + 无感换号\n\n      完整档（完整代理，inject(pro=True)）：\n        - 基础档全部能力（i0 + i1 + i2）\n        - 域名替换     将 Cursor agent/API 域名替换为中继站域名\n        - 文本补丁     静态替换（token 上限 / 隐藏 upgrade toast / 抹付费提示）\n        - 正则补丁     isPure / tab completion / ext_verify 绕过\n\n      extensionHostProcess.js（基础档无感 + 完整档）：\n        - 指纹 hook     读 wx_eh_map.json，替换 Cursor API 请求里的旧 machineId（/*wxEhS*/）\n      extensionHostProcess.js（仅完整档）：\n        - 域名替换     将 Cursor agent/API 域名替换为中继站域名\n        - 正则补丁     ext_verify 绕过\n    """
     def __init__(self):
         self._js_path = _find_workbench_js()
         self._exthost_path = _find_exthost_js()
@@ -321,7 +302,7 @@ class CursorInjector:
     def is_available(self) -> bool:
         return self._js_path is not None and os.path.isfile(self._js_path)
     def is_injected(self) -> bool:
-        """Basic 注入检测：i0 + i1 + i2（无感换号）。\n        Pro 注入也是 is_injected() == True（超集）。"""
+        """基础注入检测：i0 + i1 + i2（无感换号）。\n        完整注入时 is_injected() 同样为 True。"""
         if not self.is_available():
             return False
         else:
@@ -350,7 +331,7 @@ class CursorInjector:
         else:
             return self.injected_version()!= INJECT_VERSION
     def is_pro_injected(self) -> bool:
-        """Pro 注入检测：Anthropic 补丁 + 完整性绕过标记。"""
+        """完整注入检测：Anthropic 补丁与完整性绕过标记。"""
         if not self.is_available():
             return False
         else:
@@ -361,8 +342,6 @@ class CursorInjector:
             except Exception:
                 return False
     def is_exthost_fingerprint_injected(self) -> bool:
-        # irreducible cflow, using cdg fallback
-        # ***<module>.CursorInjector.is_exthost_fingerprint_injected: Failure: Compilation Error
         if not self._exthost_path or not os.path.isfile(self._exthost_path):
             return False
         try:
@@ -381,15 +360,12 @@ class CursorInjector:
             except Exception:
                 return False
     def _backup(self):
-        # ***<module>.CursorInjector._backup: Failure detected at line number 251 and instruction offset 24: Different bytecode
         bak = self._js_path + '.bak'
         if not os.path.exists(bak):
             shutil.copy2(self._js_path, bak)
             print(f'[Injector] Backup created: {bak}')
     def inject(self, pro: bool=False) -> tuple[bool, str]:
-        # irreducible cflow, using cdg fallback
         """注入 JS 代码。\n\n        pro=False: 仅注入 i0+i1+i2（无感换号）\n        pro=True:  注入全部（i0+i1+i2+i3 + 域名替换 + 正则补丁 + 文本补丁）\n\n        返回 (success, message)\n        """
-        # ***<module>.CursorInjector.inject: Failure: Compilation Error
         if not self.is_available():
             return (False, '未检测到 Cursor 安装，请确认已正确安装并至少启动过一次')
         ok, err = _ensure_writable(self._js_path)
@@ -521,7 +497,6 @@ class CursorInjector:
             return (True, '注入成功（无感换号），重启 Cursor 后生效')
     def restore(self) -> tuple[bool, str]:
         """还原注入，优先使用 .bak 备份，否则移除 marker 代码"""
-        # ***<module>.CursorInjector.restore: Failure: Compilation Error
         if not self.is_available():
             return (False, '未找到 Cursor 安装目录')
         else:
@@ -624,9 +599,7 @@ class CursorInjector:
                 content = _build_exthost_fingerprint_hook() + content
                 return self._write_exthost_content(content, 'ExtHost 指纹 hook 已应用')
     def _write_exthost_content(self, content: str, success_msg: str) -> tuple[bool, str]:
-        # irreducible cflow, using cdg fallback
         """写入 extensionHostProcess.js（含备份 / 提权逻辑）。"""
-        # ***<module>.CursorInjector._write_exthost_content: Failure: Compilation Error
         if not self._exthost_path:
             return (False, 'ExtHost 路径未知')
         is_mac_priv = platform.system() == 'Darwin' and _needs_privilege(self._exthost_path)
@@ -712,7 +685,6 @@ class CursorInjector:
                 return self._write_exthost_content(content, 'ExtHost 完整性绕过补丁已应用')
     def restore_exthost(self) -> tuple[bool, str]:
         """从备份或通过 marker 移除来还原 ExtHost。"""
-        # ***<module>.CursorInjector.restore_exthost: Failure: Compilation Error
         try:
             from core.machine_reset import clear_token_file
             clear_token_file()

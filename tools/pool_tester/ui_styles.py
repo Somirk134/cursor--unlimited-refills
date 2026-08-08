@@ -1,4 +1,4 @@
-"""Modern stylesheet for the pool tester desktop UI."""
+"""号池测试工具界面样式表。"""
 
 APP_STYLESHEET = """
 * {

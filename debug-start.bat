@@ -22,17 +22,17 @@ where py >nul 2>&1 && (
     goto :run
 )
 
-echo [ERROR] 未找到 Python。
+echo [ERROR] Python not found.
 pause
 exit /b 1
 
 :run
-echo 使用解释器: !PY!
-echo 启动中（此窗口会显示报错信息）...
+echo Using: !PY!
+echo Starting pool tester - errors will show below...
 echo.
 !PY! "%~dp0run.py"
 echo.
-echo 程序已退出，退出码: %ERRORLEVEL%
+echo Exit code: %ERRORLEVEL%
 if exist "tools\pool_tester\data\startup_error.log" (
     echo.
     echo --- startup_error.log ---

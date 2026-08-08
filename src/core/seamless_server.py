@@ -1,9 +1,4 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\seamless_server.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-# ***<module>: Failure: Compilation Error
 """本地 Token HTTP 服务 — 供 Cursor 注入 JS 轮询获取最新凭证 + 自动换号"""
 from __future__ import annotations
 import concurrent.futures
@@ -33,7 +28,6 @@ _cursor_stale_cache: tuple[float, bool] = (0.0, False)
 _CURSOR_STALE_TTL = 30.0
 def _running_cursor_stale_cached() -> bool:
     global _cursor_stale_cache
-    # ***<module>._running_cursor_stale_cached: Failure detected at line number 8 and instruction offset 2: Different bytecode
     now = time.time()
     ts, val = _cursor_stale_cache
     if now - ts < _CURSOR_STALE_TTL:
@@ -50,7 +44,7 @@ _machine_ids_lock = threading.Lock()
 _pending_machine_ids: Optional[dict] = None
 _machine_ids_rev: int = 0
 def publish_machine_ids(ids: Optional[dict]):
-    """登记一组新指纹供注入端同步到 window.store，并自增 rev。\n\n    Args:\n        ids: MachineIDResetter.last_ids 形态（telemetry.* 键）或 None。\n             None 时忽略（不自增 rev）。\n    """
+    """登记一组新指纹供注入端同步到 window.store，并自增 rev。\n\n    参数\n        ids： MachineIDResetter.last_ids 形态（telemetry.* 键）或 None。\n             None 时忽略（不自增 rev）。\n    """
     global _machine_ids_rev
     global _pending_machine_ids
     if not ids:
@@ -66,9 +60,7 @@ def publish_machine_ids(ids: Optional[dict]):
                 rev = _machine_ids_rev
             print(f'[SeamlessServer] published new machineIds rev={rev}')
 def _seed_machine_ids_from_disk() -> None:
-    # irreducible cflow, using cdg fallback
-    """首次需要时，用磁盘上的「当前指纹」预置 _pending_machine_ids。\n\n    背景（治本一开注入就 too-many）：\n        渲染进程发 AI 请求的 x-cursor-checksum 现读 ``window.store.telemetry.machineId``，\n        而 window.store 是启动时从 storage.json 加载的。若 storage.json 里仍是被服务端\n        拉黑的旧指纹（例如重装也没清掉的老 machineId / 被运行中 Cursor clobber 回去的值），\n        那么**一开注入、checksum 就用上这个旧指纹 → too many**，哪怕主进程 getMachineId\n        早已改读 wx_mid.json 的新值。\n\n    解决：服务端启动后，第一次 /api/get-token 就把「主进程实际使用的指纹」\n    （wx_mid.json 优先，storage.json 兜底补字段）下发，注入端据此把 window.store\n    对齐到同一组新指纹，渲染进程与主进程指纹从此一致。\n\n    幂等：仅当 _pending_machine_ids still None 时执行；真正重置/换号后由\n    publish_machine_ids 覆盖为更新的一组。\n    """
-    # ***<module>._seed_machine_ids_from_disk: Failure: Compilation Error
+    """首次需要时，用磁盘上的「当前指纹」预置 _pending_machine_ids。\n\n    背景（治本一开注入就 too-many）：\n        渲染进程发 AI 请求的 x-cursor-checksum 现读 ``window.store.telemetry.machineId``，\n        而 window.store 是启动时从 storage.json 加载的。若 storage.json 里仍是被服务端\n        拉黑的旧指纹（例如重装也没清掉的老 machineId / 被运行中 Cursor clobber 回去的值），\n        那么**一开注入、checksum 就用上这个旧指纹 → too many**，哪怕主进程 getMachineId\n        早已改读 wx_mid.json 的新值。\n\n    解决：服务端启动后，第一次 /api/get-token 就把「主进程实际使用的指纹」\n    （wx_mid.json 优先，storage.json 兜底补字段）下发，注入端据此把 window.store\n    对齐到同一组新指纹，渲染进程与主进程指纹从此一致。\n\n    幂等：仅当 _pending_machine_ids 仍为 None 时执行；真正重置/换号后由\n    publish_machine_ids 覆盖为更新的一组。\n    """
     with _machine_ids_lock:
         if _pending_machine_ids:
             return
@@ -103,9 +95,7 @@ def _seed_machine_ids_from_disk() -> None:
         publish_machine_ids(ids)
         print('[SeamlessServer] seeded machineIds from disk (wx_mid.json/storage.json)')
 def _read_eh_mappings() -> list:
-    # irreducible cflow, using cdg fallback
-    """读取 wx_eh_map.json 的 old→new 指纹映射，下发给渲染进程注入端做字符串替换。\n\n    治本 too-many 的关键补强（对齐续杯助手渲染层做法）：渲染进程发 AI 请求时\n    x-cursor-checksum 里明文含旧 machineId。原先只靠 _CSUM_PATTERN 正则 patch 让\n    渲染进程现读 window.store，Cursor 一升级正则失配就彻底失效。改为把 ExtHost\n    同款 old→new 映射也下发给渲染进程，注入端在 window.fetch 出网前直接把 header/body\n    里的旧指纹替换成新值——不依赖任何代码形态，Cursor 升级也不失效。\n\n    映射源与 ExtHost hook 共用 wx_eh_map.json（由 MachineIDResetter 每次重置追加）。\n    """
-    # ***<module>._read_eh_mappings: Failure: Compilation Error
+    """读取 wx_eh_map.json 的 old→new 指纹映射，下发给渲染进程注入端做字符串替换。\n\n    治本 too-many 的关键补强：渲染进程发 AI 请求时\n    x-cursor-checksum 里明文含旧 machineId。原先只靠 _CSUM_PATTERN 正则 patch 让\n    渲染进程现读 window.store，Cursor 一升级正则失配就彻底失效。改为把 ExtHost\n    同款 old→new 映射也下发给渲染进程，注入端在 window.fetch 出网前直接把 header/body\n    里的旧指纹替换成新值——不依赖任何代码形态，Cursor 升级也不失效。\n\n    映射源与 ExtHost hook 共用 wx_eh_map.json（由 MachineIDResetter 每次重置追加）。\n    """
     try:
         from core.machine_reset import _eh_map_path
     except Exception:
@@ -137,7 +127,6 @@ def set_seamless_disabled(disabled: bool):
     global _seamless_disabled_for_platform
     _seamless_disabled_for_platform = disabled
 def _auto_switch_pref_path() -> str:
-    # ***<module>._auto_switch_pref_path: Failure detected at line number 54 and instruction offset 28: Different bytecode
     home = os.path.expanduser('~')
     d = os.path.join(home, '.wuxian-assistant')
     os.makedirs(d, exist_ok=True)
@@ -145,7 +134,6 @@ def _auto_switch_pref_path() -> str:
 def load_auto_switch_pref() -> bool:
     """从偏好文件加载「自动换号」开关，回写模块状态。\n\n    v2.4.0 起：偏好文件不存在时默认 True（自动开启），并立即写盘记录这个默认值。\n    这样新用户和升级后从未点过开关的老用户都直接享受 DOM too-many 自动重置；\n    主动关过的老用户偏好仍被尊重（文件存在 enabled=False）。\n    """
     global _auto_switch_enabled
-    # ***<module>.load_auto_switch_pref: Failure detected at line number 62 and instruction offset 24: Different bytecode
     pref_path = _auto_switch_pref_path()
     try:
         with open(pref_path, 'r', encoding='utf-8') as f:
@@ -164,7 +152,6 @@ def load_auto_switch_pref() -> bool:
 def set_auto_switch_enabled(enabled: bool):
     """设置并持久化「自动换号」开关。"""
     global _auto_switch_enabled
-    # ***<module>.set_auto_switch_enabled: Failure detected at line number 81 and instruction offset 36: Different bytecode
     _auto_switch_enabled = bool(enabled)
     try:
         tmp = _auto_switch_pref_path() + '.tmp'
@@ -224,7 +211,6 @@ _usage_refresh_stop = threading.Event()
 def _refresh_usage_once() -> Optional[dict]:
     """探测一次并写入缓存；auto-switch 关闭或无 token 时跳过（返回 None）。"""
     global _usage_cache
-    # ***<module>._refresh_usage_once: Failure detected at line number 220 and instruction offset 88: Different bytecode
     if _seamless_disabled_for_platform or not is_auto_switch_enabled():
         return None
     else:
@@ -258,7 +244,6 @@ def _usage_refresh_loop() -> None:
 def _start_usage_refresher() -> None:
     """幂等启动后台刷新线程。首次被注入端调用 check-usage 时触发。"""
     global _usage_refresh_started
-    # ***<module>._start_usage_refresher: Failure detected at line number 247 and instruction offset 72: Different bytecode
     with _usage_refresh_lock:
         if _usage_refresh_started:
             return
@@ -267,9 +252,7 @@ def _start_usage_refresher() -> None:
     _usage_refresh_stop.clear()
     threading.Thread(target=_usage_refresh_loop, daemon=True, name='UsageRefresher').start()
 def _check_ratelimit_flag() -> Optional[dict]:
-    # irreducible cflow, using cdg fallback
     """读取 ExtHost 写的真实限流 flag：新鲜(≤TTL)则消费掉并返回换号判定，否则 None。\n\n    ExtHost 抓到 429 / 体内 RESOURCE_EXHAUSTED 等真实限流会写 wx_ratelimit.flag，\n    这是 Free 号唯一可靠的\"用完\"信号（百分比恒 0、事件数不准）。纯本地读文件，\n    不打网络，供高频快轮询实现\"撞墙即换\"。\n    """
-    # ***<module>._check_ratelimit_flag: Failure: Compilation Error
     try:
         from core import machine_reset
         age = machine_reset.read_ratelimit_flag_age()
@@ -303,7 +286,6 @@ def _handle_check_usage() -> dict:
             else:
                 return {'should_switch': False, 'status': 'pending', 'threshold': _USAGE_LIMIT_PCT}
 def _state_file_path() -> str:
-    # ***<module>._state_file_path: Failure detected at line number 276 and instruction offset 28: Different bytecode
     home = os.path.expanduser('~')
     d = os.path.join(home, '.wuxian-assistant')
     os.makedirs(d, exist_ok=True)
@@ -311,23 +293,18 @@ def _state_file_path() -> str:
 STATE_FILE = _state_file_path()
 load_auto_switch_pref()
 def read_state() -> dict:
-    # irreducible cflow, using cdg fallback
-    # ***<module>.read_state: Failure: Compilation Error
     try:
         with open(STATE_FILE, 'r', encoding='utf-8') as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {'config': {'enabled': False}, 'accessToken': '', 'refreshToken': '', 'email': '', 'is_new': False, 'machineIds': {}}
 def write_state(state: dict):
-    # ***<module>.write_state: Failure detected at line number 283 and instruction offset 26: Different bytecode
     tmp = STATE_FILE + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(state, f, ensure_ascii=False)
     os.replace(tmp, STATE_FILE)
 def _audit_log(payload: dict):
-    # irreducible cflow, using cdg fallback
     """追加一行 JSONL 到 ~/.wuxian-assistant/auto_switch_audit.jsonl\n\n    用来诊断\"为什么换号\"。每条带 ts/reason/url/status/result，可用 tail -f 实时观察。\n    异常一律吞掉——日志不能阻塞主流程。\n    """
-    # ***<module>._audit_log: Failure: Compilation Error
     try:
         home = os.path.expanduser('~')
         d = os.path.join(home, '.wuxian-assistant')
@@ -340,8 +317,7 @@ def _audit_log(payload: dict):
     except Exception:
         return None
 def _verify_can_switch(token: str) -> dict:
-    """VerifyService（对齐续杯助手）：限流 / 429 触发换号前，用当前账号实测用量\n    核实是否**真的**额度用尽，避免\"一直换号却没用完额度\"。\n\n    Cursor 的 429 / \"You\'ve hit your usage limit\" 横幅分两类：\n      * model_exhausted   —— 当前计费周期额度真用完（实测 percent ≥ 阈值）→ 该换号；\n      * model_limit_reached —— auto 模型**临时限流**（percent 未达阈值，通常几分钟内\n        自动恢复）→ **不该换号**：换了只会把还有大量额度的号一路烧穿号池\n        （正是用户反馈的\"换号没问题了但一直换号\"）。\n\n    Returns dict: {can_switch, percent, status, reason}\n      reason ∈ {model_exhausted, model_limit_reached, expired, verify_failed}\n    """
-    # ***<module>._verify_can_switch: Failure detected at line number 297 and instruction offset 88: Different bytecode
+    """换号前用量核实：限流 / 429 触发换号前，用当前账号实测用量\n    核实是否**真的**额度用尽，避免\"一直换号却没用完额度\"。\n\n    Cursor 的 429 / \"You\'ve hit your usage limit\" 横幅分两类：\n      * model_exhausted   —— 当前计费周期额度真用完（实测 percent ≥ 阈值）→ 该换号；\n      * model_limit_reached —— auto 模型**临时限流**（percent 未达阈值，通常几分钟内\n        自动恢复）→ **不该换号**：换了只会把还有大量额度的号一路烧穿号池\n        （正是用户反馈的\"换号没问题了但一直换号\"）。\n\n    返回字典 {can_switch, percent, status, reason}；\n    reason 取值 model_exhausted / model_limit_reached / expired / verify_failed。\n    """
     try:
         _start_usage_refresher()
     except Exception:
@@ -373,10 +349,8 @@ def _verify_can_switch(token: str) -> dict:
             exhausted = isinstance(metric, (int, float)) and isinstance(thr, (int, float)) and (metric >= thr)
             return {'can_switch': bool(exhausted), 'percent': pct, 'status': status, 'reason': 'model_exhausted' if exhausted else 'model_limit_reached'}
 def _handle_auto_switch(trigger: dict | None=None) -> dict:
-    # irreducible cflow, using cdg fallback
-    """处理自动换号请求，返回 JSON 响应体\n\n    Args:\n        trigger: JS 上报的触发原因，形如 {reason, url?, status?, snippet?}\n                 仅用于日志，不影响业务逻辑。\n    """
+    """处理自动换号请求，返回 JSON 响应体\n\n    参数\n        trigger： JS 上报的触发原因，形如 {reason, url?, status?, snippet?}\n                 仅用于日志，不影响业务逻辑。\n    """
     global _last_auto_switch
-    # ***<module>._handle_auto_switch: Failure: Compilation Error
     trigger = trigger or {}
     reason = trigger.get('reason', 'unknown')
     print(f"[SeamlessServer] auto-switch trigger: reason={reason!r} url={trigger.get('url', '')!r} status={trigger.get('status', '')!r}")
@@ -436,7 +410,7 @@ def _handle_auto_switch(trigger: dict | None=None) -> dict:
         _real_limit = 'rate_limited' in _reason_l or 'exthost-429' in _reason_l or '429' in _reason_l or (str(trigger.get('status', '')).lower() == 'rate_limited')
         if _real_limit:
             verify = _verify_can_switch(read_state().get('accessToken', '') or '')
-            print(f"[SeamlessServer] [VerifyService] canSwitch={verify['can_switch']} {verify.get('percent')}% | reason={verify.get('reason')}")
+            print(f"[SeamlessServer] [用量核实] canSwitch={verify['can_switch']} {verify.get('percent')}% | reason={verify.get('reason')}")
             if not verify['can_switch']:
                 pct = verify.get('percent')
                 pct_s = f'{pct:.0f}%' if isinstance(pct, (int, float)) else '未知'
@@ -444,7 +418,7 @@ def _handle_auto_switch(trigger: dict | None=None) -> dict:
                 _last_auto_switch = time.time()
                 _audit_log({**trigger, 'result': 'verify_block', 'percent': pct, 'reason': verify.get('reason')})
                 return {'success': False, 'usage_gate': True, 'message': f'当前账号仍有额度（用量 {pct_s}，未达 {thr_s}），疑似临时限流、稍后自动恢复，暂不换号'}
-            print('[SeamlessServer] VerifyService confirms exhausted -> switch')
+            print('[SeamlessServer] 用量核实确认额度已用尽 -> 执行换号')
         if not _real_limit and gate and gate.get('enabled') and (not gate.get('allow', True)):
             pct = gate.get('percent')
             thr = gate.get('threshold')
@@ -481,10 +455,8 @@ def _handle_auto_switch(trigger: dict | None=None) -> dict:
     finally:
         _auto_switch_lock.release()
 def _handle_reset_machine(trigger: dict | None=None) -> dict:
-    # irreducible cflow, using cdg fallback
-    """处理自动重置机器标识请求（应对设备指纹维度的 too-many limit）。\n\n    与换号不同：不取新账号、不扣额度，只重写机器码。配合 inject 时打的\n    动态指纹补丁（getMachineId 现读 storage.json），运行中的 Cursor 约 1 秒内\n    即可读到新指纹，无需重启。\n\n    Args:\n        trigger: JS 上报的触发原因，形如 {reason, snippet?}，仅用于日志。\n    """
+    """处理自动重置机器标识请求（应对设备指纹维度的 too-many limit）。\n\n    与换号不同：不取新账号、不扣额度，只重写机器码。配合 inject 时打的\n    动态指纹补丁（getMachineId 现读 storage.json），运行中的 Cursor 约 1 秒内\n    即可读到新指纹，无需重启。\n\n    参数\n        trigger： JS 上报的触发原因，形如 {reason, snippet?}，仅用于日志。\n    """
     global _last_reset_machine
-    # ***<module>._handle_reset_machine: Failure: Compilation Error
     trigger = dict(trigger or {})
     trigger['action'] = 'reset_machine'
     reason = trigger.get('reason', 'unknown')
@@ -539,7 +511,6 @@ def _handle_reset_machine(trigger: dict | None=None) -> dict:
         finally:
             _reset_machine_lock.release()
 class _Handler(BaseHTTPRequestHandler):
-    # ***<module>._Handler: Failure: Different bytecode
     def do_GET(self):
         if self.path == '/api/ping':
             self._json_response(200, {'ok': True, 'service': _SERVICE_ID, 'port': self.server.server_port})
@@ -573,9 +544,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self.send_error(404)
     def _read_json_body(self) -> dict:
-        # irreducible cflow, using cdg fallback
         """读取并解析 POST 的 JSON body；异常/超限一律返回空 dict。"""
-        # ***<module>._Handler._read_json_body: Failure: Compilation Error
         length = int(self.headers.get('Content-Length') or 0)
         if 0 < length < 4096:
             try:
@@ -622,7 +591,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
         self.end_headers()
     def _json_response(self, status: int, data: dict):
-        # ***<module>._Handler._json_response: Failure detected at line number 397 and instruction offset 2: Different bytecode
         body = json.dumps(data, ensure_ascii=False).encode('utf-8')
         try:
             self.send_response(status)
@@ -645,18 +613,14 @@ class _QuietHTTPServer(HTTPServer):
         else:
             super().handle_error(request, client_address)
 def _is_port_in_use(host: str, port: int, timeout: float=0.5) -> bool:
-    # irreducible cflow, using cdg fallback
     """检测 host:port 是否已经有人在监听。"""
-    # ***<module>._is_port_in_use: Failure: Compilation Error
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
     except OSError:
         return False
 def _is_our_server_alive(host: str, port: int, timeout: float=1.0) -> bool:
-    # irreducible cflow, using cdg fallback
     """探测占用 port 的进程是不是另一个本助手实例（能响应 /api/ping 且 service 匹配）。"""
-    # ***<module>._is_our_server_alive: Failure: Compilation Error
     req = urllib.request.Request(f'http://{host}:{port}/api/ping', headers={'Accept': 'application/json'})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -667,7 +631,6 @@ def _is_our_server_alive(host: str, port: int, timeout: float=1.0) -> bool:
     except Exception:
         return False
 def _wait_until_listening(host: str, port: int, timeout: float=2.0) -> bool:
-    # ***<module>._wait_until_listening: Failure detected at line number 423 and instruction offset 2: Different bytecode
     deadline = time.time() + timeout
     while time.time() < deadline:
         if _is_port_in_use(host, port, timeout=0.3):
@@ -675,7 +638,6 @@ def _wait_until_listening(host: str, port: int, timeout: float=2.0) -> bool:
         time.sleep(0.05)
     return False
 class SeamlessTokenServer:
-    # ***<module>.SeamlessTokenServer: Failure: Different bytecode
     """可在 daemon 线程中运行的本地 Token 服务"""
     def __init__(self, host: str=_HOST, port: int=_PORT):
         self._host = host
@@ -687,7 +649,6 @@ class SeamlessTokenServer:
         return self._thread is not None and self._thread.is_alive()
     def start(self) -> Optional[str]:
         """启动本地服务。成功返回 None；失败返回面向用户的错误描述字符串。\n\n        在 _CANDIDATE_PORTS 中按序尝试绑定，跳过：\n          1) 已被另一个本助手实例占用的端口（避免抢同伴的连接）\n          2) 已被其他无关程序占用的端口\n        所有候选端口都不可用时返回汇总错误。\n        """
-        # ***<module>.SeamlessTokenServer.start: Failure: Compilation Error
         if self.is_running:
             return None
         else:

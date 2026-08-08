@@ -1,9 +1,5 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\cursor_auth.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-"""Cursor 认证信息管理 — 复用登录助手(CursorAuthManager.py)逻辑"""
+"""Cursor 认证信息管理 — 写入 state.vscdb 与 storage.json。"""
 import json
 import sqlite3
 import os
@@ -63,7 +59,6 @@ class CursorAuthManager:
     def __init__(self):
         self.db_path = _vscdb_path()
     def _read_key(self, key: str):
-        # ***<module>.CursorAuthManager._read_key: Failure: Different control flow
         conn = None
         try:
             conn = sqlite3.connect(self.db_path, timeout=5)
@@ -83,9 +78,7 @@ class CursorAuthManager:
     def get_email(self) -> str:
         return sqlite_value_to_str(self._read_key('cursorAuth/cachedEmail'))
     def update_auth(self, email=None, access_token=None, refresh_token=None) -> bool:
-        # irreducible cflow, using cdg fallback
-        """复用登录助手 CursorAuthManager.update_auth 逻辑"""
-        # ***<module>.CursorAuthManager.update_auth: Failure: Compilation Error
+        """更新 Cursor 本地认证信息（数据库与 storage.json）。"""
         updates = []
         updates.append(('cursorAuth/cachedSignUpType', 'Auth_0'))
         if email is not None:

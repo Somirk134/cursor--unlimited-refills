@@ -1,7 +1,6 @@
-"""Pool tester desktop GUI.
+"""号池测试工具桌面界面。
 
-This file intentionally keeps business calls delegated to the existing
-ApiClient, SwitchBridge, account_store and config_bundle modules.
+业务逻辑委托给 ApiClient、SwitchBridge、account_store、config_bundle 等模块。
 """
 from __future__ import annotations
 
@@ -10,7 +9,7 @@ import os
 import random
 import sys
 import threading
-from datetime import datetime
+from typing import Callable
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(os.path.dirname(CURRENT_DIR))
@@ -77,7 +76,8 @@ from config_bundle import (
 )
 from switch_bridge import SwitchBridge, SwitchOutcome
 from seamless_bootstrap import sync_seamless_config, wire_seamless_server
-from db_backup_bridge import db_path_display, list_backup_rows, run_backup, run_restore
+from startup_splash import create_startup_overlay
+from db_backup_bridge import db_path_display, list_backup_rows, run_backup, run_delete, run_restore
 from ui_styles import APP_STYLESHEET
 from api.client import ApiClient
 
@@ -449,6 +449,7 @@ class ApiWorker(QObject):
     switch_done = Signal(object)
     backup_done = Signal(bool, str)
     restore_done = Signal(bool, str)
+    backup_delete_done = Signal(bool, str)
     backup_list_done = Signal(list)
     probe_progress = Signal(int, int, str)
     probe_item_done = Signal(str, dict)
@@ -521,6 +522,13 @@ class ApiWorker(QObject):
             self.restore_done.emit(ok, msg)
         except Exception as e:
             self.restore_done.emit(False, str(e))
+
+    def do_delete_backup(self, filename: str) -> None:
+        try:
+            ok, msg = run_delete(filename)
+            self.backup_delete_done.emit(ok, msg)
+        except Exception as e:
+            self.backup_delete_done.emit(False, str(e))
 
     def do_list_backups(self) -> None:
         try:
@@ -618,6 +626,9 @@ class MainWindow(QMainWindow):
         self._probing = False
         self._probe_scheduled = False
         self._last_fetched_account_id = ""
+        self._startup_busy = False
+        self._startup_overlay = None
+        self._startup_step = 0
 
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._on_poll_tick)
@@ -634,40 +645,69 @@ class MainWindow(QMainWindow):
         self._refresh_device_display()
         self._update_auth_ui()
 
-    def _splash_ping(self, message: str) -> None:
-        splash = getattr(self, '_startup_splash', None)
-        app = getattr(self, '_startup_app', None)
-        if splash is not None:
-            splash.set_message(message)
+    def _startup_steps(self) -> list[tuple[str, Callable[[], object]]]:
+        return [
+            ('正在加载号池页面…', lambda: self._ensure_page(3)),
+            ('正在加载账号库…', lambda: self._ensure_page(4, defer_refresh=True)),
+            ('正在同步账号数据…', lambda: self._refresh_table()),
+            ('正在加载设备页面…', lambda: self._ensure_page(1)),
+            ('正在加载对话备份…', lambda: self._ensure_page(2)),
+            ('正在加载日志页面…', lambda: self._ensure_page(5)),
+            ('正在恢复登录状态…', lambda: self._bootstrap_session()),
+        ]
+
+    def _ensure_startup_overlay(self) -> None:
+        if self._startup_overlay is None:
+            self._startup_overlay = create_startup_overlay(self)
+
+    def _show_startup_overlay(self, message: str) -> None:
+        self._startup_busy = True
+        self._ensure_startup_overlay()
+        self._startup_overlay.setGeometry(self.rect())
+        self._startup_overlay.set_message(message)
+        self._startup_overlay.raise_()
+        self._startup_overlay.show()
+        if hasattr(self, 'nav_list'):
+            self.nav_list.setEnabled(False)
+        QApplication.processEvents()
+
+    def _hide_startup_overlay(self) -> None:
+        self._startup_busy = False
+        if self._startup_overlay is not None:
+            self._startup_overlay.hide()
+        if hasattr(self, 'nav_list'):
+            self.nav_list.setEnabled(True)
+
+    def _run_startup_step(self) -> None:
+        steps = self._startup_steps()
+        if self._startup_step >= len(steps):
+            self._hide_startup_overlay()
+            QTimer.singleShot(0, self._start_seamless_server)
+            return
+        message, action = steps[self._startup_step]
+        self._startup_step += 1
+        self._show_startup_overlay(message)
+        try:
+            action()
+        except Exception as e:
+            self._append_log(f'[startup] 步骤失败: {e}')
+        QTimer.singleShot(0, self._run_startup_step)
+
+    def begin_startup(self, app=None, splash=None) -> None:
+        """显示主窗口与全屏遮罩，分步完成耗时初始化后再允许操作。"""
+        self.show()
         if app is not None:
             app.processEvents()
+        self._show_startup_overlay('正在打开窗口…')
+        if splash is not None:
+            splash.finish(self)
+        self._startup_step = 0
+        QTimer.singleShot(0, self._run_startup_step)
 
-    def _deferred_startup(self) -> None:
-        try:
-            self._splash_ping('正在加载号池页面…')
-            self._ensure_page(3)
-            self._splash_ping('正在加载账号库…')
-            self._ensure_page(4)
-        finally:
-            splash = getattr(self, '_startup_splash', None)
-            if splash is not None:
-                splash.finish(self)
-                self._startup_splash = None
-                self._startup_app = None
-        QTimer.singleShot(0, self._deferred_startup_services)
-
-    def _deferred_startup_services(self) -> None:
-        self._bootstrap_session()
-        QTimer.singleShot(0, self._start_seamless_server)
-        QTimer.singleShot(300, self._warmup_lazy_pages)
-
-    def begin_startup(self, app, splash) -> None:
-        """显示主窗口后执行耗时初始化，并关闭闪屏。"""
-        self._startup_app = app
-        self._startup_splash = splash
-        self.show()
-        app.processEvents()
-        QTimer.singleShot(0, self._deferred_startup)
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._startup_overlay is not None and self._startup_overlay.isVisible():
+            self._startup_overlay.setGeometry(self.rect())
 
     def _thread_log(self, text: str) -> None:
         self.worker.log.emit(text)
@@ -742,7 +782,7 @@ class MainWindow(QMainWindow):
         wrap.setProperty("page_index", index)
         return wrap
 
-    def _ensure_page(self, index: int) -> None:
+    def _ensure_page(self, index: int, *, defer_refresh: bool = False) -> None:
         if self._pages_ready.get(index):
             return
         builder = self._page_builders.get(index)
@@ -758,19 +798,14 @@ class MainWindow(QMainWindow):
             self._load_pool_settings()
         elif index == 4:
             self._load_probe_settings()
-            self._refresh_table()
+            if not defer_refresh:
+                self._refresh_table()
         elif index == 2:
             self._refresh_backup_list()
         elif index == 5:
             cfg = load_config()
             if hasattr(self, "verbose_log_cb"):
                 self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
-
-    def _warmup_lazy_pages(self) -> None:
-        for index in (1, 2, 5):
-            if not self._pages_ready.get(index):
-                self._ensure_page(index)
-                QApplication.processEvents()
 
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
@@ -828,6 +863,8 @@ class MainWindow(QMainWindow):
         return sidebar
 
     def _goto_page(self, index: int) -> None:
+        if self._startup_busy:
+            return
         index = max(0, index)
         self._ensure_page(index)
         self.stack.setCurrentIndex(index)
@@ -1073,9 +1110,12 @@ class MainWindow(QMainWindow):
         self.backup_btn.clicked.connect(self._on_backup_conversations)
         self.restore_btn = QPushButton("恢复选中备份")
         self.restore_btn.clicked.connect(self._on_restore_conversation)
+        self.delete_backup_btn = QPushButton("删除选中备份")
+        self.delete_backup_btn.setObjectName("AccountsDangerBtn")
+        self.delete_backup_btn.clicked.connect(self._on_delete_backup)
         refresh_btn = QPushButton("刷新列表")
         refresh_btn.clicked.connect(self._refresh_backup_list)
-        for btn in (self.backup_btn, self.restore_btn, refresh_btn):
+        for btn in (self.backup_btn, self.restore_btn, self.delete_backup_btn, refresh_btn):
             btns.addWidget(btn)
         btns.addStretch(1)
         p.addLayout(btns)
@@ -1398,6 +1438,7 @@ class MainWindow(QMainWindow):
         self.worker.switch_done.connect(self._on_switch_done)
         self.worker.backup_done.connect(self._on_backup_done)
         self.worker.restore_done.connect(self._on_restore_done)
+        self.worker.backup_delete_done.connect(self._on_backup_delete_done)
         self.worker.backup_list_done.connect(self._on_backup_list_done)
         self.worker.probe_progress.connect(self._on_probe_progress)
         self.worker.probe_item_done.connect(self._on_probe_item_done)
@@ -1504,6 +1545,23 @@ class MainWindow(QMainWindow):
         self._append_log(f"已重置 device_code\n  旧: {old or '(无)'}\n  新: {new}")
         QMessageBox.information(self, "已重置", f"新 device_code:\n{new}\n\n请重新登录并激活授权码（若需测试新设备风控）。")
 
+    def _set_backup_buttons_enabled(self, enabled: bool) -> None:
+        self.backup_btn.setEnabled(enabled)
+        self.restore_btn.setEnabled(enabled)
+        self.delete_backup_btn.setEnabled(enabled)
+
+    def _selected_backup_filename(self) -> str:
+        row = self.backup_table.currentRow()
+        if row < 0:
+            return ""
+        item = self.backup_table.item(row, 3)
+        if not item:
+            return ""
+        name = item.data(Qt.ItemDataRole.UserRole)
+        if name:
+            return str(name).strip()
+        return item.text().strip()
+
     def _refresh_backup_list(self) -> None:
         self._run_bg(self.worker.do_list_backups)
 
@@ -1554,16 +1612,14 @@ class MainWindow(QMainWindow):
             )
 
     def _on_backup_conversations(self) -> None:
-        self.backup_btn.setEnabled(False)
-        self.restore_btn.setEnabled(False)
+        self._set_backup_buttons_enabled(False)
         _apply_banner_style(self.backup_status, "progress", "正在备份 Cursor 对话数据库，请稍候…")
         self._append_log("开始备份 Cursor state.vscdb …")
         self._run_bg(self.worker.do_backup)
 
     @Slot(bool, str)
     def _on_backup_done(self, ok: bool, msg: str) -> None:
-        self.backup_btn.setEnabled(True)
-        self.restore_btn.setEnabled(True)
+        self._set_backup_buttons_enabled(True)
         self._append_log(f"对话备份 {'成功' if ok else '失败'}: {msg}")
         if ok:
             self._pending_backup_success = True
@@ -1572,14 +1628,9 @@ class MainWindow(QMainWindow):
             _apply_banner_style(self.backup_status, "error", f"✗  备份失败：{msg}")
 
     def _on_restore_conversation(self) -> None:
-        row = self.backup_table.currentRow()
-        if row < 0:
-            QMessageBox.information(self, "提示", "请先在列表中选择要恢复的备份。")
-            return
-        filename_item = self.backup_table.item(row, 3)
-        filename = filename_item.data(Qt.ItemDataRole.UserRole) if filename_item else ""
+        filename = self._selected_backup_filename()
         if not filename:
-            QMessageBox.warning(self, "提示", "无法读取备份文件名。")
+            QMessageBox.information(self, "提示", "请先在列表中选择要恢复的备份。")
             return
         reply = QMessageBox.warning(
             self,
@@ -1590,22 +1641,53 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        self.backup_btn.setEnabled(False)
-        self.restore_btn.setEnabled(False)
+        self._set_backup_buttons_enabled(False)
         _apply_banner_style(self.backup_status, "progress", f"正在恢复备份「{filename}」，请稍候…")
         self._append_log(f"开始恢复对话备份: {filename}")
         self._run_bg(lambda: self.worker.do_restore(filename))
 
     @Slot(bool, str)
     def _on_restore_done(self, ok: bool, msg: str) -> None:
-        self.backup_btn.setEnabled(True)
-        self.restore_btn.setEnabled(True)
+        self._set_backup_buttons_enabled(True)
         self._append_log(f"对话恢复 {'成功' if ok else '失败'}: {msg}")
         if ok:
             self._pending_restore_success = True
             self._refresh_backup_list()
         else:
             _apply_banner_style(self.backup_status, "error", f"✗  恢复失败：{msg}")
+
+    def _on_delete_backup(self) -> None:
+        filename = self._selected_backup_filename()
+        if not filename:
+            QMessageBox.information(self, "提示", "请先在列表中选择要删除的备份。")
+            return
+        row = self.backup_table.currentRow()
+        size_item = self.backup_table.item(row, 1) if row >= 0 else None
+        size_text = size_item.text().strip() if size_item else ""
+        size_hint = f"（约 {size_text}）" if size_text else ""
+        reply = QMessageBox.warning(
+            self,
+            "确认删除",
+            f"将永久删除备份「{filename}」{size_hint}。\n\n此操作不可恢复，确定删除？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._set_backup_buttons_enabled(False)
+        _apply_banner_style(self.backup_status, "progress", f"正在删除备份「{filename}」…")
+        self._append_log(f"删除对话备份: {filename}")
+        self._run_bg(lambda: self.worker.do_delete_backup(filename))
+
+    @Slot(bool, str)
+    def _on_backup_delete_done(self, ok: bool, msg: str) -> None:
+        self._set_backup_buttons_enabled(True)
+        self._append_log(f"删除对话备份 {'成功' if ok else '失败'}: {msg}")
+        if ok:
+            _apply_banner_style(self.backup_status, "success", f"✓  {msg}")
+            self._refresh_backup_list()
+        else:
+            _apply_banner_style(self.backup_status, "error", f"✗  {msg}")
 
     def _bootstrap_session(self) -> None:
         if self.api.is_logged_in:
@@ -2373,8 +2455,7 @@ def main() -> int:
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#172033"))
     app.setPalette(palette)
     win = MainWindow()
-    win.show()
-    QTimer.singleShot(0, win._deferred_startup)
+    win.begin_startup(app)
     return app.exec()
 
 

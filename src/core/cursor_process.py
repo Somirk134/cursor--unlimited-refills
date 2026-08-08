@@ -1,7 +1,3 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\cursor_process.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
 """Cursor 进程管理 — 退出、启动、清缓存、安装卸载（不依赖 psutil）"""
 from __future__ import annotations
@@ -23,13 +19,13 @@ if sys.platform == 'win32':
     _si.wShowWindow = 0
     _STARTUP_NO_WINDOW = {'startupinfo': _si, 'creationflags': 134217728}
 def _run_quiet(args, timeout=120, **extra):
-    """Run a subprocess, suppressing output and avoiding GBK decode errors on Windows."""
+    """运行子进程并抑制输出，避免 Windows 下 GBK 解码错误。"""
     kw = dict(_STARTUP_NO_WINDOW, **extra)
     kw['stdout'] = subprocess.DEVNULL
     kw['stderr'] = subprocess.DEVNULL
     return subprocess.run(args, timeout=timeout, **kw)
 def _run_capture(args, timeout=60, **extra):
-    """Run a subprocess and capture output safely (UTF-8 with replace on Windows)."""
+    """运行子进程并安全捕获输出（Windows 下使用 UTF-8 与 replace 策略）。"""
     kw = dict(_STARTUP_NO_WINDOW, **extra)
     kw['capture_output'] = True
     if sys.platform == 'win32':
@@ -127,9 +123,7 @@ def clear_cursor_trial_storage() -> bool:
     print(f'已清除 {count} 个 Cursor 网页存储目录')
     return True
 def disable_cursor_auto_update() -> bool:
-    # irreducible cflow, using cdg fallback
     """禁用 Cursor 自动更新：在 User/settings.json 中设置 update.mode = none"""
-    # ***<module>.disable_cursor_auto_update: Failure: Compilation Error
     import json as _json
     settings_path = os.path.join(_cursor_data_root(), 'User', 'settings.json')
     settings = {}
@@ -233,9 +227,7 @@ def _user_override_file() -> str:
         CONFIG_DIR = os.path.join(os.path.expanduser('~'), '.wuxian-assistant')
     return os.path.join(CONFIG_DIR, 'cursor_install_override.json')
 def load_user_cursor_path() -> str | None:
-    # irreducible cflow, using cdg fallback
     """读取用户手动指定的 Cursor 安装根目录，无效则返回 None。"""
-    # ***<module>.load_user_cursor_path: Failure: Compilation Error
     path = _user_override_file()
     if not os.path.isfile(path):
         return None
@@ -262,8 +254,6 @@ def save_user_cursor_path(install_root: str) -> bool:
     else:
         return True
 def clear_user_cursor_path() -> None:
-    # irreducible cflow, using cdg fallback
-    # ***<module>.clear_user_cursor_path: Failure: Compilation Error
     path = _user_override_file()
     try:
         if os.path.isfile(path):
@@ -424,9 +414,7 @@ def _popen_detached_gui(argv: list) -> subprocess.Popen:
     else:
         return subprocess.Popen(argv, start_new_session=True, close_fds=True, **devnull)
 def open_cursor(after_inject: bool=False) -> bool:
-    # irreducible cflow, using cdg fallback
     """启动 Cursor（不与助手进程绑在同一调试/进程组下，便于从 IDE 停止运行时不误关 Cursor）\n\n    after_inject: 注入后首次启动时传 True，会附加 --no-cached-data --disable-gpu\n                  参数来绕过 V8 字节码缓存（Windows 上修改 JS 后缓存不失效会导致黑屏）。\n    """
-    # ***<module>.open_cursor: Failure: Compilation Error
     extra_args = []
     if after_inject:
         extra_args = ['--no-cached-data', '--disable-gpu']
@@ -474,7 +462,7 @@ _FALLBACK_URLS = {'darwin_arm64': 'https://downloader.cursor.sh/arm64', 'darwin_
 _CURSOR_API_PLATFORMS = {'darwin_arm64': 'darwin-arm64', 'darwin_x64': 'darwin-x64', 'win32_x64': 'win32-x64-user', 'linux_x64': 'linux-x64'}
 _backend_download_urls: dict[str, str] = {}
 def set_cursor_download_urls(urls: dict[str, str]):
-    """Called by the UI layer to inject backend-configured download URLs."""
+    """由界面层调用，注入后端配置的下载地址。"""
     _backend_download_urls.clear()
     _backend_download_urls.update(urls)
 def _download_key() -> str:
@@ -488,9 +476,7 @@ def _download_key() -> str:
         else:
             return 'linux_x64'
 def _resolve_download_url(key: str) -> str | None:
-    # irreducible cflow, using cdg fallback
-    """Resolve download URL: backend config -> Cursor official API -> fallback."""
-    # ***<module>._resolve_download_url: Failure: Compilation Error
+    """解析下载地址：优先后端配置，其次 Cursor 官方 API，最后使用兜底地址。"""
     if key in _backend_download_urls and _backend_download_urls[key]:
         print(f'[Download] Using backend-configured URL for {key}')
         return _backend_download_urls[key]
@@ -523,9 +509,7 @@ def _resolve_download_url(key: str) -> str | None:
 def is_cursor_installed() -> bool:
     return _find_cursor_executable() is not None
 def get_cursor_version() -> str | None:
-    # irreducible cflow, using cdg fallback
-    """Attempt to detect the installed Cursor version."""
-    # ***<module>.get_cursor_version: Failure: Compilation Error
+    """尝试检测已安装的 Cursor 版本号。"""
     system = platform.system()
     try:
         if system == 'Darwin':
@@ -550,7 +534,7 @@ def get_cursor_version() -> str | None:
         pass
     return None
 def install_cursor(progress_cb=None) -> tuple[bool, str]:
-    """Download and install Cursor. Returns (success, message).\n    progress_cb(percent, status_text) is called periodically if provided.\n    """
+    """下载并安装 Cursor。返回 (是否成功, 提示信息)。\n    若提供 progress_cb，会周期性回调 (进度百分比, 状态文案)。\n    """
     system = platform.system()
     key = _download_key()
     url = _resolve_download_url(key)
@@ -570,8 +554,7 @@ def install_cursor(progress_cb=None) -> tuple[bool, str]:
         except Exception as e:
             return (False, f'安装失败: {e}')
 def _download_file(url: str, dest: str, progress_cb=None) -> bool:
-    """Download a URL to dest, following redirects. Returns True on success."""
-    # ***<module>._download_file: Failure: Different control flow
+    """下载 URL 到目标路径（跟随重定向），成功返回 True。"""
     try:
         import requests as _req
         resp = _req.get(url, stream=True, timeout=300, headers={'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'})
@@ -620,8 +603,6 @@ def _download_file(url: str, dest: str, progress_cb=None) -> bool:
     else:
         return True
 def _install_macos(url: str, progress_cb) -> tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._install_macos: Failure: Compilation Error
     tmpdir = tempfile.mkdtemp(prefix='cursor_install_')
     dmg_path = os.path.join(tmpdir, 'Cursor.dmg')
     try:
@@ -681,8 +662,6 @@ def _install_macos(url: str, progress_cb) -> tuple[bool, str]:
         except Exception:
             pass
 def _install_windows(url: str, progress_cb) -> tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._install_windows: Failure: Compilation Error
     tmpdir = tempfile.mkdtemp(prefix='cursor_install_')
     exe_path = os.path.join(tmpdir, 'CursorSetup.exe')
     try:
@@ -702,8 +681,6 @@ def _install_windows(url: str, progress_cb) -> tuple[bool, str]:
         except Exception:
             pass
 def _install_linux(url: str, progress_cb) -> tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._install_linux: Failure: Compilation Error
     tmpdir = tempfile.mkdtemp(prefix='cursor_install_')
     appimage_path = os.path.join(tmpdir, 'Cursor.AppImage')
     try:
@@ -724,7 +701,7 @@ def _install_linux(url: str, progress_cb) -> tuple[bool, str]:
         except Exception:
             pass
 def uninstall_cursor(clean_data: bool=False) -> tuple[bool, str]:
-    """Uninstall Cursor. If clean_data=True, also remove user data."""
+    """卸载 Cursor；clean_data=True 时同时删除用户数据。"""
     system = platform.system()
     try:
         exit_cursor(timeout=8)
@@ -739,9 +716,7 @@ def uninstall_cursor(clean_data: bool=False) -> tuple[bool, str]:
     except Exception as e:
         return (False, f'卸载失败: {e}')
 def _macos_sudo_remove(paths: list) -> tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
     """用 osascript ``with administrator privileges`` 一次性 sudo rm -rf 多个路径。\n\n    macOS 上 ``/Applications/`` 下的 app 通常 root 拥有，普通用户 shutil.rmtree\n    会撞 [Errno 13]。通过 AppleScript 弹原生密码框（支持 Touch ID），用户输完\n    密码后以 root 跑 rm -rf——比让用户自己开终端体验好。\n\n    返回 (success, detail)。detail 仅在失败时有意义，用于日志记录。\n    """
-    # ***<module>._macos_sudo_remove: Failure: Compilation Error
     import shlex as _shlex
     if not paths:
         return (True, '')
@@ -840,8 +815,6 @@ def _uninstall_macos(clean_data: bool) -> tuple[bool, str]:
     else:
         return (True, f'已彻底卸载 Cursor，清理了 {len(removed)} 个项目')
 def _uninstall_windows(clean_data: bool) -> tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._uninstall_windows: Failure: Compilation Error
     removed = []
     appdata = os.getenv('LOCALAPPDATA') or ''
     roaming = os.getenv('APPDATA') or ''

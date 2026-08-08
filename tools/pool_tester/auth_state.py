@@ -1,4 +1,4 @@
-"""本地 / 服务端授权状态检测（与主程序共用同一套存储）。"""
+"""本地与服务端授权状态检测。"""
 from __future__ import annotations
 
 import json

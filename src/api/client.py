@@ -1,7 +1,3 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'api\\client.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
 """API 客户端 — pool_tester 使用的核心接口（设备、拉号、换号、登录）。"""
 from __future__ import annotations
@@ -24,9 +20,7 @@ _GATEWAY_CODES = frozenset({503, 504, 502})
 _NO_PROXY = {'http': None, 'https': None}
 _USER_AGENT = f'WuxianAssistant/{APP_VERSION}'
 def _ca_bundle() -> str | bool:
-    # irreducible cflow, using cdg fallback
-    """返回 requests 可用的 CA 路径；main.py 启动时会写入稳定路径到环境变量。"""
-    # ***<module>._ca_bundle: Failure: Compilation Error
+    """返回 requests 可用的 CA 证书路径；启动时会写入稳定路径到环境变量。"""
     for key in ['REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE']:
         p = os.environ.get(key, '')
         if p and os.path.isfile(p):
@@ -90,8 +84,6 @@ class DeviceInfo:
         self._device_code = uuid.uuid4().hex
         self._save()
     def _save(self):
-        # irreducible cflow, using cdg fallback
-        # ***<module>.DeviceInfo._save: Failure: Compilation Error
         try:
             os.makedirs(CONFIG_DIR, exist_ok=True)
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
@@ -147,8 +139,6 @@ class ApiClient:
             self._base_urls.insert(0, url)
             log.info('[net] 切换 API 地址至 %s', url)
     def _load_user_session(self):
-        # irreducible cflow, using cdg fallback
-        # ***<module>.ApiClient._load_user_session: Failure: Compilation Error
         if os.path.exists(USER_FILE):
             try:
                 with open(USER_FILE, 'r', encoding='utf-8') as f:
@@ -158,8 +148,6 @@ class ApiClient:
             except Exception:
                 return None
     def _save_user_session(self, token: str, user: dict):
-        # irreducible cflow, using cdg fallback
-        # ***<module>.ApiClient._save_user_session: Failure: Compilation Error
         self._user_token = token
         self._user_info = user
         try:
@@ -191,8 +179,6 @@ class ApiClient:
             env_proxies = {}
         log.error('[net] %s %s 失败: %s: %s | 系统代理=%s', method, url, type(exc).__name__, str(exc)[:200], env_proxies or '无')
     def _request(self, method: str, path: str, *, params: dict=None, json: dict=None, timeout: float | None=None) -> dict:
-        # irreducible cflow, using cdg fallback
-        # ***<module>.ApiClient._request: Failure: Compilation Error
         last_resp = None
         last_err = ''
         t = timeout or self.timeout
@@ -297,7 +283,7 @@ class ApiClient:
     def refresh_count(self, timeout: float | None=None) -> dict:
         return self._get('/api/v2/cursor/count', timeout=timeout)
     def _get_config_value(self, path: str, timeout: float | None=None):
-        """Fetch a config value from backend using authenticated _get()."""
+        """通过已认证的 _get 从后端读取配置项。"""
         r = self._get(path, timeout=timeout)
         if r.get('success') and r.get('data') is not None:
             return r['data']
@@ -337,7 +323,7 @@ class ApiClient:
             else:
                 return val
     def get_switch_gate(self, timeout: float | None=None) -> dict:
-        """换号前查询当前账号用量门槛。返回 {enabled, allow, percent, threshold, status, reason}。\n\n        网络/服务异常一律返回 allow=True（fail-open），不阻塞换号。\n        """
+        """换号前查询当前账号用量门槛。返回 {enabled, allow, percent, threshold, status, reason}。\n\n        网络/服务异常一律返回 allow=True，不阻塞换号。\n        """
         r = self._get('/api/v2/cursor/switch-gate', timeout=timeout)
         if r.get('success') and isinstance(r.get('data'), dict):
             return r['data']

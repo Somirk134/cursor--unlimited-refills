@@ -69,7 +69,7 @@ def derive_web_token(token: str) -> Optional[str]:
 
 
 def plan_percent(plan: dict) -> Optional[float]:
-    """proactive 换号口径：只认 totalPercentUsed（total-only）。"""
+    """主动换号判定口径：仅依据 totalPercentUsed。"""
     total = plan.get('totalPercentUsed')
     if isinstance(total, (int, float)):
         return min(100.0, float(total))
@@ -199,7 +199,7 @@ def probe_event_count(web_token: str) -> Optional[int]:
 def probe_account_usage(token: str, *, include_event_count: bool = False) -> dict:
     """用指定 token 查 Cursor 用量（不写全局缓存、不读本地登录态）。
 
-    Returns: {status, percent, wall_percent, event_count?}
+    返回 {status, percent, wall_percent, event_count?}
       status ∈ {valid, expired, throttled, network_error, parse_error, error}
     """
     if not token or not str(token).strip():

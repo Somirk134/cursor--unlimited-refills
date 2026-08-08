@@ -1,4 +1,4 @@
-"""切号逻辑桥接 — 直接调用主项目 core 模块。"""
+"""切号逻辑桥接 — 封装 core 模块的换号与注入流程。"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -82,7 +82,7 @@ class SwitchBridge:
         return 'seamless' if injected else 'full'
 
     def _refresh_token_from_server(self, email: str, token: str, refresh_token: str) -> tuple[str, str]:
-        """本地库 token 可能过期，尝试从服务端 reuse 刷新（与主程序 reuse 逻辑一致）。"""
+        """本地库 token 可能过期，尝试从服务端 reuse 接口刷新。"""
         try:
             rr = self.api.reuse_history_account(email)
             if rr.get('success'):

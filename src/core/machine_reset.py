@@ -1,9 +1,5 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\machine_reset.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-"""重置 Cursor 机器标识 — 复用登录助手(totally_reset_cursor1.py)逻辑"""
+"""重置 Cursor 机器标识 — 覆盖 storage、数据库、系统 GUID 等全部指纹源。"""
 from __future__ import annotations
 import json
 import os
@@ -40,7 +36,7 @@ def _eh_map_path() -> str:
     """ExtHost 指纹 hook 用的 old→new 映射表（与 wx_mid.json 同目录）。\n\n    extensionHostProcess.js 补丁每 500ms 读此文件，在发往 Cursor API 的请求\n    header/body 里把旧 machineId/macMachineId 替换成新值——补 renderer/store\n    不同步时 ExtHost 路径仍带旧指纹的漏网。\n    """
     return os.path.join(_cursor_data_root(), 'wx_eh_map.json')
 def _token_file_path() -> str:
-    """ExtHost token 覆盖文件 wx_token.txt（与 wx_mid.json 同目录）。\n\n    extensionHostProcess.js 补丁每 500ms 读此文件，在发往 Cursor API 的每个\n    请求上强制写 ``authorization: Bearer <token>``。这是\"换号后仍 limit\"的根治：\n    Cursor 登录/启动时会把 accessToken 缓存进内存，换号只改 window.store /\n    磁盘时，正在跑的会话仍用旧号 token 发请求。改在网络层覆盖后，不论 Cursor\n    内部缓存哪个 token，出网请求一律用本文件里的最新 token（参考续杯助手做法）。\n\n    文件不存在 / 为空时 hook 不覆盖，回退到 Cursor 自身 token（安全兜底）。\n    """
+    """ExtHost token 覆盖文件 wx_token.txt（与 wx_mid.json 同目录）。\n\n    extensionHostProcess.js 补丁每 500ms 读此文件，在发往 Cursor API 的每个\n    请求上强制写 ``authorization: Bearer <token>``。这是\"换号后仍 limit\"的根治：\n    Cursor 登录/启动时会把 accessToken 缓存进内存，换号只改 window.store /\n    磁盘时，正在跑的会话仍用旧号 token 发请求。改在网络层覆盖后，不论 Cursor\n    内部缓存哪个 token，出网请求一律用本文件里的最新 token。\n\n    文件不存在 / 为空时 hook 不覆盖，回退到 Cursor 自身 token（安全兜底）。\n    """
     return os.path.join(_cursor_data_root(), 'wx_token.txt')
 def write_token_file(token: str | None) -> bool:
     """把当前账号 accessToken 写进 wx_token.txt（供 ExtHost hook 覆盖 Authorization）。\n\n    token 为空时删除文件（等价于\"不覆盖、用 Cursor 自身 token\"）。\n    """
@@ -93,7 +89,7 @@ _EH_MAP_MAX = 60
 def _vscdb_path() -> str:
     return os.path.join(_cursor_data_root(), 'User', 'globalStorage', 'state.vscdb')
 class MachineIDResetter:
-    """复用登录助手 totally_reset_cursor1.py 的 MachineIDResetter"""
+    """Cursor 机器标识重置器 — 生成并写入新的 telemetry 与系统级指纹。"""
     _CLEAN_MID_RE = re.compile('^[0-9a-f]{64}$')
     _EH_MAP_MAX = _EH_MAP_MAX
     _POLLUTION_KEYS = ('telemetry.devDeviceId', 'telemetry.macMachineId', 'telemetry.machineId', 'telemetry.sqmId', 'storage.serviceMachineId')
@@ -188,9 +184,7 @@ class MachineIDResetter:
             else:
                 return (False, '')
     def _update_sqlite_db(self, new_ids: dict) -> bool:
-        # irreducible cflow, using cdg fallback
-        """将 telemetry ID 同步写入 state.vscdb（与登录助手 totally_reset 一致）"""
-        # ***<module>.MachineIDResetter._update_sqlite_db: Failure: Compilation Error
+        """将 telemetry ID 同步写入 state.vscdb。"""
         if not os.path.exists(self._sqlite_path):
             return True
         else:
@@ -226,9 +220,7 @@ class MachineIDResetter:
             return False
     @staticmethod
     def _write_with_retry(path: str, writer, retries: int=6, delay: float=1.0):
-        # irreducible cflow, using cdg fallback
         """对文件写操作加重试，缓解 Windows 进程退出后文件句柄短暂未释放的问题。\n        默认 6 次重试、每次 1s，总等待最长 6 秒，覆盖大多数 Windows 慢释放场景。"""
-        # ***<module>.MachineIDResetter._write_with_retry: Failure: Compilation Error
         last_exc = None
         for attempt in range(retries):
             try:
@@ -247,7 +239,6 @@ class MachineIDResetter:
     @staticmethod
     def _atomic_write(path: str, data: str, encoding: str='utf-8') -> None:
         """原子写文件：临时文件 → fsync → os.replace。\n\n        关键点：\n        * 临时文件必须跟目标文件**同目录**，否则 os.replace 跨设备会失败\n        * fsync 保证数据先落盘再 rename，崩溃时不会出现\"半截文件\"\n        * os.replace 跨平台原子替换（Linux: rename(2)，Windows: MoveFileEx）\n\n        这一改动直接解决 P0-3：Cursor 主进程动态 patch 后每秒可能现读 storage.json，\n        旧的 open(w) 写法存在\"截断后未写完\"的窗口，主进程读到半文件会 JSON.parse 抛\n        异常 → 走 catch 返回旧 machineId → 偶发\"快速重置无效\"。\n        改成原子写后，主进程要么读到旧版本要么读到新版本，永远不会读到中间状态。\n        """
-        # ***<module>.MachineIDResetter._atomic_write: Failure: Different control flow
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
         tmp_fd, tmp_path = tempfile.mkstemp(prefix=os.path.basename(path) + '.', suffix='.tmp', dir=os.path.dirname(path) or '.')
         try:
@@ -372,9 +363,7 @@ class MachineIDResetter:
             return False
     @staticmethod
     def _reset_windows_system_guid(allow_uac: bool=True) -> tuple:
-        # irreducible cflow, using cdg fallback
         """改 ``HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid`` 与\n        ``HKLM\\SOFTWARE\\Microsoft\\SQMClient\\MachineId``。\n\n        返回 (success, detail)。需要管理员权限：\n        - 客户端是以 admin 启动的 → 直接 winreg 写入（无 UAC）\n        - 普通用户启动 + ``allow_uac=True`` → 通过 PowerShell ``Start-Process -Verb RunAs``\n          弹一次 UAC 提权写入\n        - 普通用户启动 + ``allow_uac=False`` → 跳过（无感热重置/自动换号路径，避免反复弹窗）\n\n        为什么要改 HKLM（治本关键，实测验证）：\n        Cursor 原生 ``getMachineId`` 在 Windows 上读的就是 HKLM\\MachineGuid。main.js\n        动态补丁本意是把它改读 wx_mid.json 从而免提权，但补丁并非在所有机器上都能生效\n        （Cursor 装在 Program Files 无权限写、自动更新把 main.js 刷回、客户端版本错位等）。\n        一旦补丁没覆盖到，唯一可靠的治本手段就是直接改 HKLM\\MachineGuid —— 这也是\n        \"普通权限点获取账号并登录治不了 too-many、以管理员运行就立刻好\"的根因。\n        故用户主动发起的完整路径恢复弹一次 UAC 改 HKLM，确保治本不依赖补丁是否成功。\n\n        重要副作用：这会修改 Windows **系统级** GUID，极个别基于 MachineGuid 的应用\n        （少量 SaaS / DRM）可能要求重新激活。这是 cursor-free 系列的标准操作。\n\n        失败场景（不影响 reset() 整体成功）：\n        - 用户取消 UAC → \"用户取消授权\"\n        - 找不到 PowerShell → \"powershell 不可用\"\n        - 超时（弹窗无响应）→ \"授权超时\"\n        """
-        # ***<module>.MachineIDResetter._reset_windows_system_guid: Failure: Compilation Error
         if sys.platform!= 'win32':
             return (False, '非 Windows 平台')
         else:
@@ -385,7 +374,6 @@ class MachineIDResetter:
             except ImportError:
                 return (False, 'winreg 不可用')
             def _direct_write() -> bool:
-                # ***<module>.MachineIDResetter._reset_windows_system_guid._direct_write: Failure: Different bytecode
                 try:
                     key1 = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, 'SOFTWARE\\Microsoft\\Cryptography', 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY)
                     try:

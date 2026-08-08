@@ -1,9 +1,5 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\cursor_db_backup.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-"""Cursor state.vscdb 备份 / 恢复 — 保留全部 Agent / Chat 对话历史。\n\n备份存放在 CursorChatBackupAI 目录（独立于助手配置目录），仅本机、带时间戳。\n恢复时将备份覆盖回 Cursor 的 globalStorage/state.vscdb（需先退出 Cursor）。\n"""
+"""Cursor state.vscdb 备份 / 恢复 — 保留全部 Agent / Chat 对话历史。\n\n备份存放在 CursorChatBackupAI 目录（独立于本程序配置目录），仅本机、带时间戳。\n恢复时将备份覆盖回 Cursor 的 globalStorage/state.vscdb（需先退出 Cursor）。\n"""
 from __future__ import annotations
 import json
 import os
@@ -49,9 +45,7 @@ def _default_backup_root() -> str:
             else:
                 raise NotImplementedError(f'不支持的操作系统: {sys.platform}')
 def _maybe_migrate_legacy_backups(dest: str) -> None:
-    # irreducible cflow, using cdg fallback
     """一次性把历史备份目录迁到 CursorChatBackupAI。"""
-    # ***<module>._maybe_migrate_legacy_backups: Failure: Compilation Error
     marker = os.path.join(dest, _MIGRATED_MARKER)
     if os.path.isfile(marker):
         return None
@@ -113,8 +107,6 @@ def human_size(num_bytes: int) -> str:
             n /= 1024
     return f'{num_bytes} B'
 def _load_manifest() -> list[dict[str, Any]]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._load_manifest: Failure: Compilation Error
     path = _manifest_path()
     if not os.path.isfile(path):
         return []
@@ -260,3 +252,27 @@ def import_conversation_backup(filename: str | None=None) -> tuple[bool, str]:
                 except Exception as e:
                     return (False, f'导入失败：{e}')
                 return (True, '恢复成功')
+
+def delete_conversation_backup(filename: str) -> tuple[bool, str]:
+    """删除一份本机对话备份（含 .meta.json 与 manifest 记录）。"""
+    name = str(filename or '').strip()
+    if not name.startswith('state.vscdb.') or not name.endswith('.db'):
+        return (False, f'无效备份文件名：{filename}')
+    root = _backup_root()
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        entries = [e for e in _load_manifest() if e.get('filename') != name]
+        if len(entries) != len(_load_manifest()):
+            _save_manifest(entries)
+        return (False, f'备份文件不存在：{name}')
+    ts = name[len('state.vscdb.'):-len('.db')]
+    meta_path = os.path.join(root, f'state.vscdb.{ts}.meta.json')
+    try:
+        os.remove(path)
+        if os.path.isfile(meta_path):
+            os.remove(meta_path)
+        entries = [e for e in _load_manifest() if e.get('filename') != name]
+        _save_manifest(entries)
+        return (True, f'已删除 {name}')
+    except OSError as e:
+        return (False, f'删除失败：{e}')

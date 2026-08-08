@@ -1,10 +1,5 @@
-# Decompiled with PyLingual (https://pylingual.io)
-# Internal filename: 'core\\cursor_patch.py'
-# Bytecode version: 3.11a7e (3495)
-# Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-# ***<module>: Failure: Compilation Error
-"""Cursor 主程序 main.js 指纹补丁 — 加强版（动态读 storage.json）。\n\n================================================================================\n背景\n================================================================================\nCursor 在启动时调用 ``getMachineId()`` / ``getMacMachineId()`` 算出真硬件 UUID 的\nsha256，**整个生命周期常驻主进程内存**。仅改 ``storage.json`` / ``state.vscdb``\n对正在运行的 Cursor 无效；服务端看到的 ``x-machine-id`` 永远是真硬件指纹，\n导致 \"Too Many Free Trial Accounts on This Machine\" 频繁触发。\n\n================================================================================\n本模块做了什么\n================================================================================\n重写 ``out/main.js`` 里 ``getMachineId`` / ``getMacMachineId`` 两个函数体，\n把 \"启动时一次性算硬件 UUID\" 改成 \"**每次调用现读 storage.json**\"，带 1 秒内存\n缓存（避免高频请求频繁 I/O）。\n\n这样：\n    1. 客户端无感换号时写入新 telemetry → 写 storage.json\n    2. Cursor 主进程下一次发 HTTP 请求 → 调 getMachineId → 现读新值\n    3. 服务端看到设备指纹跟着变 ← **不需要重启 Cursor**\n\n相比 cursor-auto-free 的静态 patch（直接读启动时缓存的 _telemetryService.machineId），\n此方案让 \"无感换号\" 也能真正绕过 too many。\n\n================================================================================\n兼容性 / 路径\n================================================================================\n* Windows: ``%LOCALAPPDATA%\\Programs\\cursor\\resources\\app``（每用户安装，无需 UAC）\n* macOS:   ``/Applications/Cursor.app/Contents/Resources/app``（需 sudo 才能写）\n* Linux:   ``/opt/Cursor/resources/app`` / ``/usr/share/cursor/resources/app``（需 sudo）\n\n* 用 ``require(\'electron\').app.getPath(\'userData\')`` 取 Cursor 数据目录，无需硬编码平台\n* 失败时回退到 ``this._telemetryService.machineId``，与原行为兼容\n* 自动备份到 ``main.js.bak``，支持还原\n* 仅支持 Cursor >= 0.45.0\n* 老版本客户端打过的 static patch 会被自动识别并升级到新版动态 patch\n"""
+"""Cursor 主程序 main.js 指纹补丁 — 加强版（动态读 storage.json）。\n\n================================================================================\n背景\n================================================================================\nCursor 在启动时调用 ``getMachineId()`` / ``getMacMachineId()`` 算出真硬件 UUID 的\nsha256，**整个生命周期常驻主进程内存**。仅改 ``storage.json`` / ``state.vscdb``\n对正在运行的 Cursor 无效；服务端看到的 ``x-machine-id`` 永远是真硬件指纹，\n导致 \"Too Many Free Trial Accounts on This Machine\" 频繁触发。\n\n================================================================================\n本模块做了什么\n================================================================================\n重写 ``out/main.js`` 里 ``getMachineId`` / ``getMacMachineId`` 两个函数体，\n把 \"启动时一次性算硬件 UUID\" 改成 \"**每次调用现读 storage.json**\"，带 1 秒内存\n缓存（避免高频请求频繁 I/O）。\n\n这样：\n    1. 客户端无感换号时写入新 telemetry → 写 storage.json\n    2. Cursor 主进程下一次发 HTTP 请求 → 调 getMachineId → 现读新值\n    3. 服务端看到设备指纹跟着变 ← **不需要重启 Cursor**\n\n相比仅读取启动时缓存指纹的静态补丁，此方案让无感换号在运行中也能真正绕过 too-many 限制。\n\n================================================================================\n兼容性 / 路径\n================================================================================\n* Windows: ``%LOCALAPPDATA%\\Programs\\cursor\\resources\\app``（每用户安装，无需 UAC）\n* macOS:   ``/Applications/Cursor.app/Contents/Resources/app``（需 sudo 才能写）\n* Linux:   ``/opt/Cursor/resources/app`` / ``/usr/share/cursor/resources/app``（需 sudo）\n\n* 用 ``require(\'electron\').app.getPath(\'userData\')`` 取 Cursor 数据目录，无需硬编码平台\n* 失败时回退到 ``this._telemetryService.machineId``，与原行为兼容\n* 自动备份到 ``main.js.bak``，支持还原\n* 仅支持 Cursor >= 0.45.0\n* 旧版静态补丁会被自动识别并升级到新版动态补丁\n"""
 from __future__ import annotations
 import json
 import logging
@@ -30,7 +25,6 @@ _PATCHED_HEADER_MID = 'async getMachineId(){try{'
 _PATCHED_HEADER_MAC = 'async getMacMachineId(){try{'
 @dataclass
 class CursorInstall:
-    # ***<module>.CursorInstall: Failure: Different bytecode
     """已检测到的 Cursor 安装信息。"""
     base_dir: str
     pkg_path: str
@@ -76,10 +70,9 @@ def _win_candidate_bases() -> List[str]:
             out.append(nb)
     return out
 def _win_dynamic_bases_cached() -> List[str]:
-    """B + C 的合并结果加上 30s 缓存。失败的子方法各自吞异常。"""
+    """合并多种探测方式的结果并缓存 30 秒；子方法失败时各自忽略异常。"""
     global _WIN_DYNAMIC_BASES_TS
     global _WIN_DYNAMIC_BASES_CACHE
-    # ***<module>._win_dynamic_bases_cached: Failure detected at line number 52 and instruction offset 2: Different bytecode
     now = time.monotonic()
     if _WIN_DYNAMIC_BASES_CACHE and now - _WIN_DYNAMIC_BASES_TS < _WIN_DYNAMIC_BASES_TTL:
         return _WIN_DYNAMIC_BASES_CACHE
@@ -97,9 +90,7 @@ def _win_dynamic_bases_cached() -> List[str]:
         _WIN_DYNAMIC_BASES_TS = now
         return bases
 def _win_bases_from_registry() -> List[str]:
-    # irreducible cflow, using cdg fallback
     """从 Windows Uninstall 注册表项读 Cursor 安装目录。\n\n    Cursor 用 Squirrel 安装器，会在以下位置之一写入卸载信息：\n        - HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\<id>\n        - HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\<id>\n        - HKLM\\Software\\WOW6432Node\\...\\Uninstall\\<id>\n\n    我们枚举所有子键，DisplayName 含 \"Cursor\" 的就读 InstallLocation 或 DisplayIcon\n    （后者格式 \"D:\\Apps\\cursor\\Cursor.exe,0\"，取目录），然后推导 resources/app。\n\n    Squirrel 实际把内容放在 ``<install>\\app-<version>\\`` 子目录，所以同时也尝试\n    枚举子目录寻找 resources/app。\n    """
-    # ***<module>._win_bases_from_registry: Failure: Compilation Error
     if sys.platform!= 'win32':
         return []
     try:
@@ -241,8 +232,6 @@ def find_install() -> Optional[CursorInstall]:
             ver = _read_version(pkg)
             return CursorInstall(base, pkg, main, ver, tried)
 def _read_version(pkg_path: str) -> Optional[str]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._read_version: Failure: Compilation Error
     try:
         with open(pkg_path, 'r', encoding='utf-8') as f:
             return str(json.load(f).get('version') or '') or None
@@ -251,7 +240,6 @@ def _read_version(pkg_path: str) -> Optional[str]:
         return None
 @dataclass
 class PatchStatus:
-    # ***<module>.PatchStatus: Failure: Different bytecode
     """补丁状态报告。"""
     found: bool
     install: Optional[CursorInstall]
@@ -270,8 +258,6 @@ def version_ge(ver: str, minimum: Tuple[int, int, int]) -> bool:
         parts = parts + (0,)
     return parts >= minimum
 def _read_main(main_path: str) -> Optional[str]:
-    # irreducible cflow, using cdg fallback
-    # ***<module>._read_main: Failure: Compilation Error
     try:
         with open(main_path, 'r', encoding='utf-8', errors='ignore') as f:
             return f.read()
@@ -286,14 +272,12 @@ def is_patched(main_path: str) -> bool:
         return _OVERRIDE_MARKER in content and _PATCHED_MARKER_DYNAMIC in content and (_PATCHED_HEADER_MID in content) and (_PATCHED_HEADER_MAC in content)
 def _is_legacy_patched(content: str) -> bool:
     """识别 v2.1.2 以前客户端留下的静态 patch（无 ?? 且无 try）。"""
-    # ***<module>._is_legacy_patched: Failure detected at line number 180 and instruction offset 16: Different bytecode
     if _PATCHED_MARKER_DYNAMIC in content:
         return False
     else:
         return bool(re.search('async getMachineId\\(\\)\\{return [^?{}]+\\}', content) and re.search('async getMacMachineId\\(\\)\\{return [^?{}]+\\}', content))
 def collect_status() -> PatchStatus:
     """供 UI 调用：一次性返回完整状态报告。"""
-    # ***<module>.collect_status: Failure detected at line number 198 and instruction offset 150: Different bytecode
     install = find_install()
     if install is None:
         tried_n = 0
@@ -316,9 +300,7 @@ def collect_status() -> PatchStatus:
                     detail = 'Cursor 主程序文件不可写，可能需要管理员权限或先关闭 Cursor'
         return PatchStatus(found=True, install=install, version_ok=version_ok, patched=patched, writable=writable, backup_exists=backup_exists, needs_patch=version_ok and (not patched), detail=detail)
 def _parse_etime(s: str) -> Optional[int]:
-    # irreducible cflow, using cdg fallback
     """解析 ps -o etime 的输出（``[[dd-]hh:]mm:ss``）为秒；与 locale 无关。"""
-    # ***<module>._parse_etime: Failure: Compilation Error
     s = (s or '').strip()
     if not s:
         return None
@@ -338,9 +320,7 @@ def _parse_etime(s: str) -> Optional[int]:
     except (ValueError, TypeError):
         return None
 def cursor_process_start_epoch() -> Optional[float]:
-    # irreducible cflow, using cdg fallback
     """返回运行中 Cursor 主进程的**最早启动时间**（epoch 秒）；取不到返回 None。\n\n    用于判断运行中的 Cursor 是否早于我们 patch main.js 之前就启动了（启动后\n    才打的补丁，运行进程不会加载 → 必须重启才生效）。\n    """
-    # ***<module>.cursor_process_start_epoch: Failure: Compilation Error
     import subprocess
     try:
         if sys.platform == 'win32':
@@ -371,9 +351,7 @@ def cursor_process_start_epoch() -> Optional[float]:
         log.debug('取 Cursor 进程启动时间失败: %s', e)
         return None
 def is_running_cursor_stale() -> bool:
-    # irreducible cflow, using cdg fallback
     """运行中的 Cursor 是否\"没加载到当前 patch\"（启动早于 patch 文件修改时间）。\n\n    **只有能确定时才返回 True**；任何取不到/异常一律返回 False —— 宁可漏判\n    （继续走热替换，与现状一致），也不误判（避免给本来正常的用户强制重启 Cursor）。\n\n    场景：补丁是在 Cursor 运行中打上 / 自动更新刷回后补打的，但 Cursor 没重启过，\n    运行进程跑的还是旧代码 → 无感热重置写盘了也读不到 → too-many 治不掉，\n    必须重启 Cursor（完整模式）才生效。\n    """
-    # ***<module>.is_running_cursor_stale: Failure: Compilation Error
     install = find_install()
     if install is None:
         return False
@@ -408,9 +386,7 @@ def is_cursor_running() -> bool:
         log.debug('检测 Cursor 进程失败: %s', e)
         return False
 def _linux_cursor_running() -> bool:
-    # irreducible cflow, using cdg fallback
     """Linux 上的精确探测：综合三种方式，任一命中即认为 Cursor 桌面端在跑。\n\n    A. 可执行名精确匹配 ``cursor`` / ``Cursor``（覆盖大多数发行版的二进制名）\n    B. 命令行路径包含 ``/cursor/cursor`` 或 ``.appimage`` 之类的真实安装路径\n    C. 排除掉所有以 ``cursor-server`` / ``cursor-shell`` 开头的辅助进程\n\n    实现策略：先用 ``pgrep -af`` 列出 *所有* 候选 PID + cmdline，\n    然后用 Python 侧的白名单/黑名单过滤，避免把 grep cursor / vscode-server 之类误判。\n    """
-    # ***<module>._linux_cursor_running: Failure: Compilation Error
     import subprocess
     try:
         r = subprocess.run(['pgrep', '-af', '[cC]ursor'], capture_output=True, text=True, timeout=5)
@@ -446,7 +422,6 @@ def _linux_cursor_running() -> bool:
     return False
 def kill_cursor() -> bool:
     """尝试强制退出所有 Cursor 进程；返回是否成功（已无进程）。"""
-    # ***<module>.kill_cursor: Failure detected at line number 249 and instruction offset 188: Different bytecode
     try:
         if sys.platform == 'win32':
             import subprocess
@@ -469,7 +444,6 @@ def kill_cursor() -> bool:
     return not is_cursor_running()
 def backup(install: CursorInstall) -> bool:
     """把 main.js 备份到 main.js.bak（若已存在则保留旧备份不覆盖）。"""
-    # ***<module>.backup: Failure detected at line number 255 and instruction offset 16: Different bytecode
     try:
         if not os.path.exists(install.backup_path):
             shutil.copy2(install.main_path, install.backup_path)
@@ -480,9 +454,7 @@ def backup(install: CursorInstall) -> bool:
     else:
         return True
 def apply_patch(install: CursorInstall) -> Tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
     """应用 patch；返回 (success, message)。\n\n    流程（按优先级尝试三条路径）：\n        路径 A：当前已是 *新版动态* patched → 直接返回成功\n        路径 B：原版 ``... ?? fakeId`` 形态 → 用 :data:`_PATTERNS` 替换为动态版\n        路径 C：老版 *静态* patched（无 ??）→ 用 :data:`_LEGACY_UPGRADE_PATTERNS` 升级为动态版\n\n    无论 B 还是 C 命中，都会备份原文件（若 .bak 已存在则保留），写临时文件后原子替换，\n    并尽量保留原 main.js 的权限位。\n\n    生效说明：动态版 patch 后 Cursor 主进程 ``getMachineId`` 每次现读 ``storage.json``，\n    所以 *首次安装 patch* 仍需重启 Cursor（让主进程加载我们注入的新函数体）；\n    但**之后的所有无感换号都无需再重启**，写完 storage.json 1 秒内主进程即可读到新指纹。\n    """
-    # ***<module>.apply_patch: Failure: Compilation Error
     content = _read_main(install.main_path)
     if content is None:
         return (False, '读取 main.js 失败')
@@ -557,9 +529,7 @@ def _macos_locate_app_root(install: CursorInstall) -> str:
     return app_root if app_root and os.path.isdir(app_root) else ''
 APP_MGMT_BLOCKED_PREFIX = '[APP_MGMT_BLOCKED]'
 def _macos_app_management_probe(app_root: str) -> Tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
     """探测对 ``/Applications/*.app`` 的写权限是否被 App Management TCC 拦截。\n\n    macOS 14 (Sonoma) 起，对 ``/Applications/*.app`` 内的写操作做了**内核级 TCC 拦截**。\n    即便 .app 在 POSIX 层是当前用户拥有且 0755，App Management 仍会拒绝来自\n    未授权 App 的写请求；更关键的是 ``osascript with administrator privileges``\n    弹出的 root 子 shell 也**没有豁免**——TCC bookkeeping 仍按调用方 .app 归属，\n    所以 osascript 走到 ``cp`` 步会原样吃到 EPERM。\n\n    因此修补 / 还原 main.js 前应该先做这个探测：\n      * granted=True  → 可走 osascript（提权后能落盘）\n      * granted=False → 直接走友好引导文案，**不再弹密码框**\n\n    实现方式：在 ``<app>/Contents/`` 下尝试原子创建一个临时文件后立刻删除。\n        - 成功 → App Management 不拦截（或 macOS 版本无此机制）\n        - PermissionError / OSError(EPERM) → 被 App Management 拦截\n        - 其他异常 → 容错返回 granted=True，让原路径继续走（不阻断主流程）\n\n    选 ``Contents/`` 作为探测点的原因：\n      * 一定存在（每个 .app 都有）\n      * 在那里写一个隐藏小文件无副作用（同步删除）\n      * 写不进去说明整个 bundle 在 App Management 监管下，main.js 也必然写不进\n    """
-    # ***<module>._macos_app_management_probe: Failure: Compilation Error
     if not app_root:
         return (True, '')
     probe_dir = os.path.join(app_root, 'Contents')
@@ -591,9 +561,7 @@ def _macos_app_mgmt_blocked_msg(reason: str, action: str='修补') -> str:
     """构造带 :data:`APP_MGMT_BLOCKED_PREFIX` 前缀的友好提示文案。\n\n    UI 侧拿到这个前缀会切换成富弹窗：标题/正文/「打开系统设置」按钮分别从下面提取。\n    格式（用 ``\\n--\\n`` 分段，因为 QMessageBox 的 setText/setInformativeText 各占一段）：\n\n        [APP_MGMT_BLOCKED]\n        <主标题正文>\n        --\n        <副文本：步骤+探测细节>\n    """
     return f'{APP_MGMT_BLOCKED_PREFIX}\n无法{action} Cursor 主程序：macOS「App 管理」权限未授权本助手。\n--\n授权步骤：\n1. 点击下方「打开系统设置」\n2. 在「隐私与安全性 → App 管理」里找到「AI 助手」并打开开关\n3. 完全退出本助手后重新打开\n4. 再次点「重置机器标识」\n\n探测细节：{reason}'
 def _apply_patch_macos_sudo(install: CursorInstall, new_content: str) -> Tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
     """macOS 提权修补：用 osascript 弹一次原生密码框（支持 Touch ID），以管理员身份\n    完成 main.js 修补 + 备份 + 重签名 + 去隔离。\n\n    关键背景（macOS Sonoma / Sequoia / Tahoe）：\n        即便 osascript 已提权到 root，对 ``/Applications/*.app`` 内文件的**原地写**\n        仍会被 App Management TCC 拦截，错误形如：\n            ``cp: .../app/out/main.js: Operation not permitted``\n            ``cp: .../app/out/main.js: Read-only file system``\n        这是从 macOS 14 开始引入的强化保护，无法通过单文件 chmod / sudo 绕过。\n\n    解决策略：「整包副本 → 在副本里改 → 由内向外 ad-hoc 重签 → 原子 mv 替换」\n        1. ``cp -a /Applications/Cursor.app /Applications/Cursor.app.wxtmp``\n           （APFS 走 clonefile，秒级完成）\n        2. 在 .wxtmp 里改 main.js / 写 main.js.bak（副本不在 App Management 白名单内，可写）\n        3. 由内向外重签所有 Helper Bundle + 外层 bundle（Apple Silicon 必需）\n        4. ``rm -rf .app && mv .wxtmp .app``（同卷 mv 是原子操作）\n\n    与 ``cursor_injector._mac_replace_file_in_app`` 同款逻辑，只是这里多写一份 .bak。\n    """
-    # ***<module>._apply_patch_macos_sudo: Failure: Compilation Error
     import subprocess
     try:
         fd, tmp_path = tempfile.mkstemp(suffix='.main.js.tmp')
@@ -661,7 +629,7 @@ def _apply_patch_macos_sudo(install: CursorInstall, new_content: str) -> Tuple[b
             else:
                 return (False, f"提权修补失败：{stderr or 'osascript 返回 ' + str(r.returncode)}")
 def _macos_resign(install: CursorInstall) -> str:
-    """P0-1：macOS 上 patch 完后修复签名 + 去隔离。\n\n    macOS 对 .app 内文件做强制签名校验，我们改了 main.js 后官方签名失效，启动时\n    Gatekeeper / amfid 会弹 *\"应用已损坏，请丢入废纸篓\"* 或要求每次手动允许，\n    Apple Silicon 上几乎一定被拦。\n\n    两步处理：\n        1. ``xattr -dr com.apple.quarantine``：去掉隔离属性，避免\"未知来源\"弹窗\n        2. ``codesign --force --deep --sign -``：用 ad-hoc 签名重新签整个 .app\n\n    都是 macOS 自带工具，无额外依赖。两步都做 best-effort，失败仅打 warning，\n    不影响 patch 已落盘的事实——用户看到提示后可以手工跑这两条命令。\n\n    返回值：人类可读的状态说明，会拼到 apply_patch 的返回 msg 里给 UI 展示。\n    """
+    """macOS 上修补完成后修复签名并去除隔离属性。\n\n    macOS 对 .app 内文件做强制签名校验，我们改了 main.js 后官方签名失效，启动时\n    Gatekeeper / amfid 会弹 *\"应用已损坏，请丢入废纸篓\"* 或要求每次手动允许，\n    Apple Silicon 上几乎一定被拦。\n\n    两步处理：\n        1. ``xattr -dr com.apple.quarantine``：去掉隔离属性，避免\"未知来源\"弹窗\n        2. ``codesign --force --deep --sign -``：用 ad-hoc 签名重新签整个 .app\n\n    都是 macOS 自带工具，无额外依赖。两步均尽力执行，失败仅记录警告，\n    不影响 patch 已落盘的事实——用户看到提示后可以手工跑这两条命令。\n\n    返回值：人类可读的状态说明，会拼到 apply_patch 的返回 msg 里给 UI 展示。\n    """
     if sys.platform!= 'darwin':
         return ''
     else:
@@ -719,9 +687,7 @@ def _macos_resign(install: CursorInstall) -> str:
             else:
                 return ''
 def _macos_resign_with_sudo_via_osascript(app_root: str) -> Tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
     """权限不足时用 osascript 弹原生密码框，以 sudo 跑 codesign。\n\n    macOS 原生 ``do shell script ... with administrator privileges`` 会弹 GUI\n    密码框（带 Touch ID 支持），用户输完密码后以 root 跑 codesign。\n    比让用户自己开终端复制命令体验好很多。\n\n    返回 (success, detail)。detail 仅在失败时有效，用于日志/UI 提示。\n    """
-    # ***<module>._macos_resign_with_sudo_via_osascript: Failure: Compilation Error
     import subprocess
     import shlex
     inner_cmd = f'codesign --force --deep --sign - {shlex.quote(app_root)}'
@@ -742,9 +708,7 @@ def _macos_resign_with_sudo_via_osascript(app_root: str) -> Tuple[bool, str]:
         return (False, '用户取消了授权弹窗')
     return (False, stderr or f'osascript 返回 {r.returncode}')
 def restore(install: CursorInstall) -> Tuple[bool, str]:
-    # irreducible cflow, using cdg fallback
     """从 .bak 还原 main.js；找不到备份时返回 False。"""
-    # ***<module>.restore: Failure: Compilation Error
     if not os.path.exists(install.backup_path):
         return (False, '未找到备份文件 main.js.bak，无法还原')
     try:
@@ -762,7 +726,6 @@ def restore(install: CursorInstall) -> Tuple[bool, str]:
         return (False, f'还原失败：{e}')
 def _restore_macos_sudo(install: CursorInstall) -> Tuple[bool, str]:
     """macOS 提权还原：用整包副本策略把 .bak 写回 main.js，绕过 App Management。"""
-    # ***<module>._restore_macos_sudo: Failure: Different bytecode
     import subprocess
     if not os.path.exists(install.backup_path):
         return (False, '未找到备份文件 main.js.bak，无法还原')
@@ -811,7 +774,6 @@ def _restore_macos_sudo(install: CursorInstall) -> Tuple[bool, str]:
                             return (False, f"提权还原失败：{stderr or 'osascript 返回 ' + str(r.returncode)}")
 def _main_cli():
     """便于本地直接 python -m core.cursor_patch 验证。"""
-    # ***<module>._main_cli: Failure detected at line number 393 and instruction offset 2: Different bytecode
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
     s = collect_status()
     print(f'found={s.found} version_ok={s.version_ok} patched={s.patched} writable={s.writable} backup_exists={s.backup_exists}')

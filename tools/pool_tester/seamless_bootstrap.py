@@ -1,4 +1,4 @@
-"""复用主程序 seamless_server 的无感/429 自动换号配置。"""
+"""无感换号与 429 自动换号服务启动与配置同步。"""
 from __future__ import annotations
 
 import platform
@@ -20,7 +20,7 @@ def resolve_seamless_key() -> str:
 
 
 def wire_seamless_server(api: ApiClient, on_switch: Callable[[str], None] | None = None) -> str | None:
-    """启动本地 seamless 服务，并挂上与主程序一致的回调。"""
+    """启动本地无感换号 HTTP 服务并注册自动换号回调。"""
     from core.seamless_server import (
         load_auto_switch_pref,
         set_api_client,
@@ -36,7 +36,7 @@ def wire_seamless_server(api: ApiClient, on_switch: Callable[[str], None] | None
 
 
 def sync_seamless_config(api: ApiClient, log: LogFn | None = None) -> None:
-    """对齐 Cursor 页：拉服务端开关、用量阈值，并默认开启自动换号。"""
+    """同步服务端自动换号开关、用量阈值等配置。"""
     from core.seamless_server import (
         is_auto_switch_server_allowed,
         set_auto_switch_enabled,
