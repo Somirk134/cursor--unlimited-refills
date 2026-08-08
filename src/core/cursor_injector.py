@@ -19,6 +19,12 @@ _RELAY_MARKERS = [b'/*wxPure*/', b'/*wxTab*/', b'/*wxAnthropicPatch*/']
 _EXTHOST_FP_MARKER = b'/*wxEhS*/'
 _EXTHOST_FP_START = '/*wxEhS*/'
 _EXTHOST_FP_END = '/*wxEhE*/'
+_PRODUCT_TIPS_P6E_OLD = 'function p6E({clientVersion:n,minClientVersion:e}){if(e.trim().length===0)return!1;const t=e.trim();try{const i=Cdi(t);if(i!==null){const o=Xnw(i);if(o!==null&&o.prerelease.length>0)return o9s(n,i,{includePrerelease:!0})}const r=eiw(t),s=Cdi(r??t);return s===null?!1:Mnm(n,`>=${s}-0`,{includePrerelease:!0})}catch{return!1}}'
+_PRODUCT_TIPS_P6E_NEW = 'function p6E({clientVersion:n,minClientVersion:e=""}){const t=String(e).trim();if(t.length===0)return!1;try{const i=Cdi(t);if(i!==null){const o=Xnw(i);if(o!==null&&o.prerelease.length>0)return o9s(n,i,{includePrerelease:!0})}const r=eiw(t),s=Cdi(r??t);return s===null?!1:Mnm(n,`>=${s}-0`,{includePrerelease:!0})}catch{return!1}}'
+_PRODUCT_TIPS_F6E_OLD = 'function f6E(n,e){const t=e&&n.devIntervalMs!==void 0?n.devIntervalMs:n.intervalMs;return Math.max(a6E,t)}'
+_PRODUCT_TIPS_F6E_NEW = 'function f6E(n,e){const t=e&&n?.devIntervalMs!==void 0?n.devIntervalMs:n?.intervalMs??a6E;return Math.max(a6E,t)}/*wxTipsGuard*/'
+_PRODUCT_TIPS_G6E_OLD = 'a=RY0("tips"),u=RY0("config");let d;n[0]!==t.isBuilt||n[1]!==i.version||n[2]!==u.minClientVersion?(d=!t.isBuilt||p6E({clientVersion:i.version,minClientVersion:u.minClientVersion}),n[0]=t.isBuilt,n[1]=i.version,n[2]=u.minClientVersion,n[3]=d):d=n[3];'
+_PRODUCT_TIPS_G6E_NEW = 'a=RY0("tips"),u=RY0("config")||{},c=u.minClientVersion??"";let d;n[0]!==t.isBuilt||n[1]!==i.version||n[2]!==c?(d=!t.isBuilt||p6E({clientVersion:i.version,minClientVersion:c}),n[0]=t.isBuilt,n[1]=i.version,n[2]=c,n[3]=d):d=n[3];/*wxTipsGuard*/'
 
 
 def _file_contains_markers(path: str, markers: tuple[bytes, ...]) -> bool:
@@ -67,6 +73,23 @@ def _apply_regex_patches(content: str) -> tuple[str, list[str]]:
         else:
             results.append(patch['id'] + ':miss')
     return (content, results)
+
+
+def _apply_product_tips_guard_patch(content: str) -> tuple[str, list[str]]:
+    """Patch AgentPanel tips config reads so missing config does not crash rendering."""
+    results = []
+    for patch_id, search, replace in (
+        ('tips_p6e', _PRODUCT_TIPS_P6E_OLD, _PRODUCT_TIPS_P6E_NEW),
+        ('tips_f6e', _PRODUCT_TIPS_F6E_OLD, _PRODUCT_TIPS_F6E_NEW),
+        ('tips_g6e', _PRODUCT_TIPS_G6E_OLD, _PRODUCT_TIPS_G6E_NEW),
+    ):
+        if search in content:
+            content = content.replace(search, replace, 1)
+            results.append(patch_id + ':ok')
+        else:
+            results.append(patch_id + ':miss')
+    return (content, results)
+
 _CSUM_MARKER = '/*wxCsum*/'
 _CSUM_PATTERN = re.compile('(' + _V + ')\\.header\\.set\\(\"x-cursor-checksum\",(' + _V + ')===void 0\\?`\\$\\{(' + _V + ')\\}\\$\\{(' + _V + ')\\}`:`\\$\\{' + _V + '\\}\\$\\{' + _V + '\\}/\\$\\{' + _V + '\\}`\\)')
 def _build_csum_replacement(m: 're.Match') -> str:
@@ -414,6 +437,8 @@ class CursorInjector:
         content = _remove_between(content, '/*wxrs*/', '/*wxre*/')
         content, csum_result = _apply_checksum_patch(content)
         print(f'[Injector] checksum patch: {csum_result}')
+        content, tips_results = _apply_product_tips_guard_patch(content)
+        print(f"[Injector] product tips guard patch: {', '.join(tips_results)}")
         if pro:
             if _ANTHROPIC_PATCH_NEW in content:
                 print('[Injector] anthropic patch: already applied')
@@ -792,6 +817,9 @@ class CursorInjector:
         content = content.replace(_OLD_I0_REPLACE, _INJECT0_SEARCH)
         if _ANTHROPIC_PATCH_NEW in content:
             content = content.replace(_ANTHROPIC_PATCH_NEW, _ANTHROPIC_PATCH_OLD)
+        content = content.replace(_PRODUCT_TIPS_P6E_NEW, _PRODUCT_TIPS_P6E_OLD)
+        content = content.replace(_PRODUCT_TIPS_F6E_NEW, _PRODUCT_TIPS_F6E_OLD)
+        content = content.replace(_PRODUCT_TIPS_G6E_NEW, _PRODUCT_TIPS_G6E_OLD)
         content = _remove_between(content, '/*wxFetchIntercept*/', '/*wxFetchInterceptEnd*/')
         content = _remove_between(content, '/*wxrs*/', '/*wxre*/')
         content = _remove_between(content, '/*i1s*/', '/*i1e*/')

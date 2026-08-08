@@ -33,7 +33,13 @@ def _vscdb_path() -> str:
                 raise NotImplementedError(f'不支持的操作系统: {sys.platform}')
 def _storage_json_path() -> str:
     return os.path.join(os.path.dirname(_vscdb_path()), 'storage.json')
-def _write_storage_json_auth(email: str='', access_token: str='', refresh_token: str='') -> None:
+def _write_storage_json_auth(
+    email: str = '',
+    access_token: str = '',
+    refresh_token: str = '',
+    *,
+    clear_keys: tuple[str, ...] = (),
+) -> None:
     """同步 auth 到 storage.json（部分 Cursor 版本/路径会读这里）。"""
     storage_path = _storage_json_path()
     data = {}
@@ -52,6 +58,8 @@ def _write_storage_json_auth(email: str='', access_token: str='', refresh_token:
         data['cursorAuth/accessToken'] = access_token
     if refresh_token:
         data['cursorAuth/refreshToken'] = refresh_token
+    for key in clear_keys:
+        data.pop(key, None)
     os.makedirs(os.path.dirname(storage_path), exist_ok=True)
     with open(storage_path, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=4, ensure_ascii=False)
@@ -77,7 +85,14 @@ class CursorAuthManager:
         return sqlite_value_to_str(self._read_key('cursorAuth/accessToken'))
     def get_email(self) -> str:
         return sqlite_value_to_str(self._read_key('cursorAuth/cachedEmail'))
-    def update_auth(self, email=None, access_token=None, refresh_token=None) -> bool:
+    def update_auth(
+        self,
+        email=None,
+        access_token=None,
+        refresh_token=None,
+        *,
+        clear_keys: tuple[str, ...] = (),
+    ) -> bool:
         """更新 Cursor 本地认证信息（数据库与 storage.json）。"""
         updates = []
         updates.append(('cursorAuth/cachedSignUpType', 'Auth_0'))
@@ -108,6 +123,10 @@ class CursorAuthManager:
                     print(f"成功更新 {key.split('/')[(-1)]}")
                 else:
                     print(f"未找到 {key.split('/')[(-1)]} 或值未变化")
+            for key in clear_keys:
+                cursor.execute('DELETE FROM itemTable WHERE key = ?', (key,))
+                if cursor.rowcount > 0:
+                    print(f"已清理 {key.split('/')[(-1)]}")
             conn.commit()
             return True
         except sqlite3.Error as e:
@@ -121,12 +140,34 @@ class CursorAuthManager:
                 conn.close()
     def update_auth_disk(self, email: str | None=None, access_token: str | None=None, refresh_token: str | None=None) -> bool:
         """写入 state.vscdb + storage.json（Cursor 运行中也可尝试，WAL 并发安全）。"""
+        selected_agent = ''
+        if self.db_exists():
+            selected_agent = (
+                sqlite_value_to_str(self._read_key('cursor/glass.selectedAgent')).strip()
+                or sqlite_value_to_str(self._read_key('cursor.glass.selectedAgent')).strip()
+            )
+        clear_keys = [
+            'cursor/glass.selectedAgent',
+            'cursor.glass.selectedAgent',
+            'workbench.experiments.statsigBootstrap',
+            'cursorai/serverConfig',
+        ]
+        if selected_agent and selected_agent != 'empty-state-draft':
+            clear_keys.extend([
+                f'cursor/glass.editorPanelFullscreen/{selected_agent}',
+                f'glass/cursor.editorPanelVisibility.agent/{selected_agent}',
+            ])
         db_ok = False
         if self.db_exists():
-            db_ok = self.update_auth(email, access_token, refresh_token)
+            db_ok = self.update_auth(email, access_token, refresh_token, clear_keys=tuple(clear_keys))
         json_ok = False
         try:
-            _write_storage_json_auth(email=email or '', access_token=access_token or '', refresh_token=refresh_token or access_token or '')
+            _write_storage_json_auth(
+                email=email or '',
+                access_token=access_token or '',
+                refresh_token=refresh_token or access_token or '',
+                clear_keys=tuple(clear_keys),
+            )
             json_ok = True
         except OSError as e:
             print(f'[CursorAuth] storage.json 写入失败: {e}')
