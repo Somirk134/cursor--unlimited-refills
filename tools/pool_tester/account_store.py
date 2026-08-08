@@ -97,9 +97,28 @@ def update_status(account_id: str, status: str) -> bool:
     for a in accounts:
         if a.get('id') == account_id:
             a['status'] = status
+            if status == 'used':
+                a['used_at'] = _now_iso()
             save_accounts(accounts)
             return True
     return False
+
+
+def mark_account_used(email: str) -> bool:
+    """切号成功后把本地账号库中对应邮箱标记为已用。"""
+    if not email:
+        return False
+    accounts = load_accounts()
+    changed = False
+    for a in accounts:
+        if a.get('email') == email:
+            if a.get('status') != 'used':
+                a['status'] = 'used'
+                a['used_at'] = _now_iso()
+                changed = True
+    if changed:
+        save_accounts(accounts)
+    return changed
 
 
 def delete_account(account_id: str) -> bool:

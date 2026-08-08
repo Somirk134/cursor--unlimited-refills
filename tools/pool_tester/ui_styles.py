@@ -130,9 +130,10 @@ QLabel#StatusBadgeAvailable {
     color: #166534;
     border: 1px solid #bbf7d0;
     border-radius: 6px;
-    padding: 5px 10px;
+    padding: 4px 10px;
     font-size: 12px;
     font-weight: 800;
+    min-width: 44px;
 }
 
 QLabel#StatusBadgeExpired, QLabel#StatusBadgeDefault {
@@ -140,9 +141,10 @@ QLabel#StatusBadgeExpired, QLabel#StatusBadgeDefault {
     color: #64748b;
     border: 1px solid #e2e8f0;
     border-radius: 6px;
-    padding: 5px 10px;
+    padding: 4px 10px;
     font-size: 12px;
     font-weight: 800;
+    min-width: 44px;
 }
 
 QLabel#QuotaLabel {
@@ -168,6 +170,45 @@ QLabel#InfoBanner {
 QFrame#AuthDivider {
     background: #e5e7eb;
     border: none;
+}
+
+QFrame#IntervalConfigCard {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#IntervalConfigTitle {
+    color: #334155;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QSpinBox, QSpinBox#IntervalSpinBox {
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 7px;
+    padding: 0 10px;
+    min-height: 38px;
+    min-width: 120px;
+    color: #172033;
+    font-size: 13px;
+}
+
+QSpinBox:hover, QSpinBox#IntervalSpinBox:hover {
+    border-color: #aab7c8;
+}
+
+QSpinBox:focus, QSpinBox#IntervalSpinBox:focus {
+    border: 1px solid #2563eb;
+    background: #fbfdff;
+}
+
+QSpinBox::up-button, QSpinBox::down-button,
+QSpinBox#IntervalSpinBox::up-button, QSpinBox#IntervalSpinBox::down-button {
+    width: 20px;
+    border: none;
+    background: transparent;
 }
 
 QLineEdit {
@@ -238,8 +279,9 @@ QPushButton#DangerBtn:hover, QPushButton#DangerTableBtn:hover {
 }
 
 QPushButton#TableBtn, QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary, QPushButton#DangerTableBtn {
-    min-height: 26px;
-    padding: 4px 8px;
+    min-height: 30px;
+    min-width: 56px;
+    padding: 4px 10px;
     font-size: 12px;
     border-radius: 6px;
 }
@@ -279,15 +321,6 @@ QCheckBox::indicator:checked {
     border-color: #2563eb;
 }
 
-QSpinBox {
-    background: #ffffff;
-    border: 1px solid #cfd8e3;
-    border-radius: 7px;
-    padding: 4px 8px;
-    min-height: 30px;
-    min-width: 58px;
-}
-
 QProgressBar {
     border: 1px solid #dbe3ee;
     border-radius: 6px;
@@ -323,8 +356,12 @@ QTableWidget#AccountTable {
 }
 
 QTableWidget::item {
-    padding: 8px;
+    padding: 10px 8px;
     border-bottom: 1px solid #edf2f7;
+}
+
+QTableWidget QWidget {
+    background: transparent;
 }
 
 QHeaderView::section {

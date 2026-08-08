@@ -57,6 +57,7 @@ from account_store import (
     load_accounts,
     load_auth_state,
     load_config,
+    mark_account_used,
     save_config,
     update_auth_state_from_init,
 )
@@ -85,9 +86,8 @@ def _truncate_text(text: str, max_len: int = 48) -> str:
     return text if len(text) <= max_len else text[: max_len - 1] + "…"
 
 
-def _format_expire_time(raw: str, unlimited: bool = False) -> str:
-    if unlimited:
-        return "长期有效"
+def _format_expire_time(raw: str) -> str:
+    """到期时间仅依据 end_time 字段；unlimited 表示额度无限，与到期无关。"""
     raw = str(raw or "").strip()
     if not raw:
         return "—"
@@ -327,6 +327,8 @@ class MainWindow(QMainWindow):
     def _on_auto_switched(self, email: str) -> None:
         self._append_log(f"【自动换号】已切换至 {email}")
         self.switch_status.setText(f"自动换号成功: {email}")
+        if mark_account_used(email):
+            self._refresh_table()
         self._refresh_inject_status()
 
     def _sync_seamless_auto_switch(self) -> None:
@@ -728,20 +730,61 @@ class MainWindow(QMainWindow):
         fp = fetch_panel.layout()
         title2 = QLabel("号池拉取")
         title2.setObjectName("AuthSectionTitle")
-        top = QHBoxLayout()
+
+        interval_card = QFrame()
+        interval_card.setObjectName("IntervalConfigCard")
+        interval_lay = QGridLayout(interval_card)
+        interval_lay.setContentsMargins(14, 12, 14, 12)
+        interval_lay.setHorizontalSpacing(14)
+        interval_lay.setVerticalSpacing(10)
+
+        interval_title = QLabel("定时配置")
+        interval_title.setObjectName("IntervalConfigTitle")
+        interval_lay.addWidget(interval_title, 0, 0, 1, 2)
+
+        base_lbl = QLabel("基础间隔")
+        base_lbl.setObjectName("FieldLabel")
         self.interval_spin = QSpinBox()
+        self.interval_spin.setObjectName("IntervalSpinBox")
         self.interval_spin.setRange(5, 3600)
         self.interval_spin.setSuffix(" 秒")
         self.interval_spin.setValue(60)
+        self.interval_spin.setMinimumWidth(120)
+        self.interval_spin.setFixedHeight(38)
+        base_hint = QLabel("两次定时拉取之间的最短等待时间")
+        base_hint.setObjectName("HintLabel")
+
+        jitter_lbl = QLabel("随机抖动")
+        jitter_lbl.setObjectName("FieldLabel")
         self.interval_jitter_spin = QSpinBox()
+        self.interval_jitter_spin.setObjectName("IntervalSpinBox")
         self.interval_jitter_spin.setRange(0, 600)
-        self.interval_jitter_spin.setPrefix("+随机 ")
         self.interval_jitter_spin.setSuffix(" 秒")
+        self.interval_jitter_spin.setValue(0)
+        self.interval_jitter_spin.setMinimumWidth(120)
+        self.interval_jitter_spin.setFixedHeight(38)
         self.interval_jitter_spin.setToolTip("在基础间隔上额外随机等待 0~N 秒，避免固定节奏被判定频繁")
-        top.addWidget(QLabel("间隔"))
-        top.addWidget(self.interval_spin)
-        top.addWidget(self.interval_jitter_spin)
-        top.addStretch(1)
+        jitter_hint = QLabel("每次在基础间隔上再随机增加 0~N 秒")
+        jitter_hint.setObjectName("HintLabel")
+
+        interval_lay.addWidget(base_lbl, 1, 0, Qt.AlignmentFlag.AlignTop)
+        base_col = QVBoxLayout()
+        base_col.setContentsMargins(0, 0, 0, 0)
+        base_col.setSpacing(4)
+        base_col.addWidget(self.interval_spin)
+        base_col.addWidget(base_hint)
+        interval_lay.addLayout(base_col, 1, 1)
+
+        interval_lay.addWidget(jitter_lbl, 2, 0, Qt.AlignmentFlag.AlignTop)
+        jitter_col = QVBoxLayout()
+        jitter_col.setContentsMargins(0, 0, 0, 0)
+        jitter_col.setSpacing(4)
+        jitter_col.addWidget(self.interval_jitter_spin)
+        jitter_col.addWidget(jitter_hint)
+        interval_lay.addLayout(jitter_col, 2, 1)
+
+        interval_lay.setColumnStretch(1, 1)
+
         self.force_new_cb = QCheckBox("force_new（强制新号）")
         self.quota_label = QLabel("剩余额度: —")
         self.quota_label.setObjectName("QuotaLabel")
@@ -761,7 +804,7 @@ class MainWindow(QMainWindow):
         self.fetch_status = QLabel("定时拉取仅保存到账号库，不登录 Cursor。Cursor 内 429 自动换号走 seamless_server（需已注入）。")
         self.fetch_status.setObjectName("InfoBanner")
         fp.addWidget(title2)
-        fp.addLayout(top)
+        fp.addWidget(interval_card)
         fp.addWidget(self.force_new_cb)
         fp.addWidget(self.quota_label)
         fp.addLayout(btns)
@@ -794,20 +837,24 @@ class MainWindow(QMainWindow):
         self.accounts_empty_wrap.setObjectName("HintLabel")
         root.addWidget(self.accounts_empty_wrap)
 
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 5)
         self.table.setObjectName("AccountTable")
-        self.table.setHorizontalHeaderLabels(["邮箱", "状态", "拉取时间", "消息", "Token", "操作"])
+        self.table.setHorizontalHeaderLabels(["邮箱", "状态", "拉取时间", "消息", "操作"])
         self.table.setAlternatingRowColors(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
         header_view = self.table.horizontalHeader()
+        header_view.setStretchLastSection(False)
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(1, 72)
+        self.table.setColumnWidth(3, 108)
+        self.table.setColumnWidth(4, 292)
         root.addWidget(self.table, 1)
         return page
 
@@ -836,7 +883,7 @@ class MainWindow(QMainWindow):
         self.chip_login.setToolTip(email or self.chip_login.text())
         self.chip_activated.setText("已激活" if self._device_activated else "未激活")
         self.chip_quota.setText(self._quota_display_text())
-        self.chip_expire.setText(_format_expire_time(self._end_time, self._unlimited))
+        self.chip_expire.setText(_format_expire_time(self._end_time))
         self.chip_inject.setText("开启" if "已开启" in self.inject_label.text() else "关闭")
 
     def _wire_worker(self) -> None:
@@ -1034,7 +1081,7 @@ class MainWindow(QMainWindow):
     def _update_auth_ui(self) -> None:
         email = self.api.user_info.get("email", "") if self.api.is_logged_in else ""
         self._set_auth_stat("account", email or "—")
-        self._set_auth_stat("expire", _format_expire_time(self._end_time, self._unlimited))
+        self._set_auth_stat("expire", _format_expire_time(self._end_time))
         self._set_auth_stat("quota", self._quota_display_text())
         self._set_auth_stat("code", self._activation_code or "—")
         self._set_auth_stat("device", current_device_code() or self.api.device.code or "—")
@@ -1100,32 +1147,48 @@ class MainWindow(QMainWindow):
             }
         )
 
-    def _make_status_badge(self, status: str) -> QLabel:
+    def _make_status_badge(self, status: str) -> QWidget:
         text, obj = _status_label(status)
         badge = QLabel(text)
         badge.setObjectName(obj)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        return badge
+        badge.setFixedHeight(26)
+        badge.setMinimumWidth(48)
+        wrap = QWidget()
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(badge)
+        return wrap
 
     def _make_table_action_buttons(self, acc: dict) -> QWidget:
         wrap = QWidget()
         lay = QHBoxLayout(wrap)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(6)
         detail = QPushButton("详情")
         detail.setObjectName("TableBtnDetail")
+        detail.setFixedHeight(30)
+        detail.setMinimumWidth(56)
         detail.clicked.connect(lambda _=None, a=acc: self._show_account_detail(a))
         login = QPushButton("登录")
         login.setObjectName("TableBtn")
+        login.setFixedHeight(30)
+        login.setMinimumWidth(56)
         login.clicked.connect(lambda _=None, a=acc: self._on_switch_local(a))
         copy = QPushButton("复制")
         copy.setObjectName("TableBtnSecondary")
+        copy.setFixedHeight(30)
+        copy.setMinimumWidth(56)
         copy.clicked.connect(lambda _=None, a=acc: self._copy_token(a))
         delete = QPushButton("删除")
         delete.setObjectName("DangerTableBtn")
+        delete.setFixedHeight(30)
+        delete.setMinimumWidth(56)
         delete.clicked.connect(lambda _=None, aid=acc.get("id", ""): self._delete_row(aid))
         for btn in (detail, login, copy, delete):
             lay.addWidget(btn)
+        lay.addStretch(1)
         return wrap
 
     def _show_account_detail(self, acc: dict) -> None:
@@ -1137,22 +1200,16 @@ class MainWindow(QMainWindow):
         self.table.setVisible(bool(accounts))
         self.table.setRowCount(len(accounts))
         for row, acc in enumerate(accounts):
-            self.table.setRowHeight(row, 42)
-            items = [
-                acc.get("email", ""),
-                "",
-                _format_fetched_at(acc.get("fetched_at", "")),
-                _truncate_text(acc.get("api_message", "") or "—", 42),
-                _truncate_text(acc.get("token", ""), 18),
-            ]
-            for col, value in enumerate(items):
-                if col == 1:
-                    continue
+            self.table.setRowHeight(row, 48)
+            email = acc.get("email", "")
+            fetched = _format_fetched_at(acc.get("fetched_at", ""))
+            message = _truncate_text(acc.get("api_message", "") or "—", 16)
+            for col, value in ((0, email), (2, fetched), (3, message)):
                 item = QTableWidgetItem(value)
-                item.setToolTip(str(value))
+                item.setToolTip(email if col == 0 else str(acc.get("api_message") or value))
                 self.table.setItem(row, col, item)
             self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
-            self.table.setCellWidget(row, 5, self._make_table_action_buttons(acc))
+            self.table.setCellWidget(row, 4, self._make_table_action_buttons(acc))
 
     def _copy_token(self, acc: dict) -> None:
         token = acc.get("token", "")
@@ -1423,6 +1480,8 @@ class MainWindow(QMainWindow):
         if ok:
             if outcome.email:
                 self._append_log(f"切号完成\n\n账号: {outcome.email}")
+                if mark_account_used(outcome.email):
+                    self._refresh_table()
             if self._switch_from_pool:
                 self._start_switch_cooldown(SWITCH_COOLDOWN_SECONDS)
             QMessageBox.information(self, "切号完成", f"{outcome.message}\n\n账号: {outcome.email or '—'}" + (f"\n\n已启动 {SWITCH_COOLDOWN_SECONDS} 秒冷却，期间无法再次切号。" if self._switch_from_pool else ""))
