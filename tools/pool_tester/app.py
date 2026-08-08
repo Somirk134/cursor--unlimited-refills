@@ -54,13 +54,17 @@ from account_store import (
     clear_accounts,
     delete_account,
     export_csv,
+    get_account_by_id,
+    get_accounts_needing_probe,
     load_accounts,
     load_auth_state,
     load_config,
     mark_account_used,
     save_config,
     update_auth_state_from_init,
+    update_probe_result,
 )
+from account_probe_bridge import PROBE_MAX_WORKERS, classify_for_ui, probe_accounts_batch
 from auth_state import has_saved_user_session, save_local_activated_flag
 from config_bundle import (
     config_paths,
@@ -82,8 +86,10 @@ PAGE_POOL = 3
 _POOL_LOG_MARKERS = (
     "【拉取",
     "【切号",
+    "【探测",
     "下次拉取",
     "定时拉取",
+    "定时探测",
     "开始定时",
     "已停止定时",
     "号池",
@@ -220,11 +226,16 @@ class ApiWorker(QObject):
     backup_done = Signal(bool, str)
     restore_done = Signal(bool, str)
     backup_list_done = Signal(list)
+    probe_progress = Signal(int, int, str)
+    probe_item_done = Signal(str, dict)
+    probe_batch_done = Signal(bool, str)
 
     def __init__(self, api: ApiClient, switcher: SwitchBridge):
         super().__init__()
         self.api = api
         self.switcher = switcher
+        self._probe_stop = False
+        self._probe_lock = threading.Lock()
 
     def do_login(self, email: str, password: str) -> None:
         try:
@@ -294,6 +305,58 @@ class ApiWorker(QObject):
             self.backup_list_done.emit([])
             self.log.emit(f"加载备份列表失败: {e}")
 
+    def request_probe_stop(self) -> None:
+        self._probe_stop = True
+
+    def do_probe_accounts(self, account_ids: list[str]) -> None:
+        if not self._probe_lock.acquire(blocking=False):
+            self.log.emit("【探测】另有探测任务进行中，已跳过")
+            if len(account_ids) > 1:
+                self.probe_batch_done.emit(False, "另有探测任务进行中")
+            return
+        self._probe_stop = False
+        try:
+            accounts = []
+            for aid in account_ids:
+                acc = get_account_by_id(aid)
+                if acc:
+                    accounts.append(acc)
+            if not accounts:
+                self.probe_batch_done.emit(False, "没有可探测的账号")
+                return
+
+            def on_progress(done: int, total: int, result: dict) -> None:
+                email = result.get("email") or ""
+                self.probe_progress.emit(done, total, email)
+
+            def on_each(result: dict, acc: dict) -> None:
+                aid = acc.get("id", "")
+                update_probe_result(aid, result)
+                self.probe_item_done.emit(aid, result)
+                email = result.get("email") or acc.get("email") or ""
+                status = result.get("probe_status") or ""
+                msg = result.get("probe_message") or status
+                self.log.emit(f"【探测】{email} → {msg}")
+
+            results, aborted = probe_accounts_batch(
+                accounts,
+                on_progress=on_progress,
+                on_each=on_each,
+                should_stop=lambda: self._probe_stop,
+            )
+            if aborted:
+                self.probe_batch_done.emit(True, "探测已中止")
+            elif self._probe_stop:
+                self.probe_batch_done.emit(True, "探测已中止")
+            else:
+                throttled = sum(1 for r in results if r.get("probe_status") == "throttled")
+                extra = f"，{throttled} 条探测限流" if throttled else ""
+                self.probe_batch_done.emit(True, f"探测完成，共 {len(results)} 条{extra}")
+        except Exception as e:
+            self.probe_batch_done.emit(False, str(e))
+        finally:
+            self._probe_lock.release()
+
 
 class MainWindow(QMainWindow):
     auto_switch_sig = Signal(str)
@@ -322,9 +385,14 @@ class MainWindow(QMainWindow):
         self._switch_from_pool = False
         self._pending_backup_success = False
         self._pending_restore_success = False
+        self._probing = False
+        self._probe_scheduled = False
+        self._last_fetched_account_id = ""
 
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._on_poll_tick)
+        self._probe_timer = QTimer(self)
+        self._probe_timer.timeout.connect(self._on_probe_schedule_tick)
         self._switch_cooldown_timer = QTimer(self)
         self._switch_cooldown_timer.timeout.connect(self._on_switch_cooldown_tick)
 
@@ -914,9 +982,40 @@ class MainWindow(QMainWindow):
         self.accounts_empty_wrap.setObjectName("HintLabel")
         root.addWidget(self.accounts_empty_wrap)
 
-        self.table = QTableWidget(0, 5)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.probe_selected_btn = QPushButton("探测选中")
+        self.probe_selected_btn.setObjectName("AccountsHeaderBtn")
+        self.probe_selected_btn.setFixedHeight(40)
+        self.probe_selected_btn.clicked.connect(self._on_probe_selected)
+        self.probe_all_btn = QPushButton("探测全部")
+        self.probe_all_btn.setObjectName("AccountsHeaderBtn")
+        self.probe_all_btn.setFixedHeight(40)
+        self.probe_all_btn.clicked.connect(self._on_probe_all)
+        self.probe_schedule_cb = QCheckBox("定时探测")
+        self.probe_interval_spin = QSpinBox()
+        self.probe_interval_spin.setRange(5, 24 * 60)
+        self.probe_interval_spin.setSuffix(" 分钟")
+        self.probe_interval_spin.setValue(30)
+        self.probe_interval_spin.setFixedWidth(120)
+        self.probe_interval_spin.valueChanged.connect(self._on_probe_settings_changed)
+        self.probe_schedule_cb.toggled.connect(self._on_probe_schedule_toggled)
+        toolbar.addWidget(self.probe_selected_btn)
+        toolbar.addWidget(self.probe_all_btn)
+        toolbar.addWidget(self.probe_schedule_cb)
+        toolbar.addWidget(self.probe_interval_spin)
+        toolbar.addStretch(1)
+        root.addLayout(toolbar)
+
+        self.probe_progress = QProgressBar()
+        self.probe_progress.setVisible(False)
+        self.probe_progress.setTextVisible(True)
+        self.probe_progress.setFormat("探测中 %v / %m")
+        root.addWidget(self.probe_progress)
+
+        self.table = QTableWidget(0, 6)
         self.table.setObjectName("AccountTable")
-        self.table.setHorizontalHeaderLabels(["邮箱", "状态", "拉取时间", "消息", "操作"])
+        self.table.setHorizontalHeaderLabels(["邮箱", "本地", "探测", "拉取时间", "消息", "操作"])
         self.table.setAlternatingRowColors(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -930,11 +1029,13 @@ class MainWindow(QMainWindow):
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 86)
-        self.table.setColumnWidth(2, 170)
-        self.table.setColumnWidth(4, 250)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(1, 72)
+        self.table.setColumnWidth(2, 72)
+        self.table.setColumnWidth(3, 170)
+        self.table.setColumnWidth(5, 250)
         _apply_table_palette(self.table)
         root.addWidget(self.table, 1)
         return page
@@ -978,6 +1079,9 @@ class MainWindow(QMainWindow):
         self.worker.backup_done.connect(self._on_backup_done)
         self.worker.restore_done.connect(self._on_restore_done)
         self.worker.backup_list_done.connect(self._on_backup_list_done)
+        self.worker.probe_progress.connect(self._on_probe_progress)
+        self.worker.probe_item_done.connect(self._on_probe_item_done)
+        self.worker.probe_batch_done.connect(self._on_probe_batch_done)
 
     def _run_bg(self, fn) -> None:
         threading.Thread(target=fn, daemon=True).start()
@@ -1252,6 +1356,15 @@ class MainWindow(QMainWindow):
         self.force_new_cb.setChecked(bool(cfg.get("force_new", False)))
         self.force_full_cb.setChecked(bool(cfg.get("force_full", False)))
         self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
+        self.probe_interval_spin.blockSignals(True)
+        self.probe_schedule_cb.blockSignals(True)
+        self.probe_interval_spin.setValue(int(cfg.get("probe_interval", 30) or 30))
+        self.probe_schedule_cb.setChecked(bool(cfg.get("probe_scheduled", False)))
+        self.probe_interval_spin.blockSignals(False)
+        self.probe_schedule_cb.blockSignals(False)
+        self._probe_scheduled = self.probe_schedule_cb.isChecked()
+        if self._probe_scheduled:
+            self._start_probe_schedule()
 
     def _save_settings(self) -> None:
         save_config(
@@ -1263,6 +1376,8 @@ class MainWindow(QMainWindow):
                 "force_new": self.force_new_cb.isChecked(),
                 "force_full": self.force_full_cb.isChecked(),
                 "verbose_log": self.verbose_log_cb.isChecked(),
+                "probe_interval": self.probe_interval_spin.value(),
+                "probe_scheduled": self.probe_schedule_cb.isChecked(),
             }
         )
 
@@ -1272,6 +1387,25 @@ class MainWindow(QMainWindow):
         badge.setObjectName(obj)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFixedSize(56, 28)
+        wrap = QWidget()
+        wrap.setObjectName("TableStatusCell")
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(badge)
+        return wrap
+
+    def _make_probe_badge(self, acc: dict) -> QWidget:
+        probe_status = acc.get("probe_status") or ""
+        probe_percent = acc.get("probe_percent")
+        text, obj = classify_for_ui(probe_status, probe_percent)
+        badge = QLabel(text)
+        badge.setObjectName(obj)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(56, 28)
+        tip = acc.get("probe_message") or ""
+        if tip:
+            badge.setToolTip(tip)
         wrap = QWidget()
         wrap.setObjectName("TableStatusCell")
         lay = QHBoxLayout(wrap)
@@ -1319,16 +1453,23 @@ class MainWindow(QMainWindow):
             self.table.setRowHeight(row, 58)
             email = acc.get("email", "")
             fetched = _format_fetched_at(acc.get("fetched_at", ""))
-            message = _truncate_text(acc.get("api_message", "") or "—", 22)
-            for col, value in ((0, email), (2, fetched), (3, message)):
+            probe_msg = acc.get("probe_message") or ""
+            api_msg = acc.get("api_message") or ""
+            message = _truncate_text(probe_msg or api_msg or "—", 22)
+            full_tip = probe_msg or api_msg or ""
+            for col, value in ((0, email), (3, fetched), (4, message)):
                 item = QTableWidgetItem(value)
-                item.setToolTip(email if col == 0 else str(acc.get("api_message") or value))
+                if col == 0:
+                    item.setToolTip(email)
+                elif col == 4:
+                    item.setToolTip(full_tip or message)
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
                 )
                 self.table.setItem(row, col, item)
             self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
-            self.table.setCellWidget(row, 4, self._make_table_action_buttons(acc))
+            self.table.setCellWidget(row, 2, self._make_probe_badge(acc))
+            self.table.setCellWidget(row, 5, self._make_table_action_buttons(acc))
 
     def _copy_token(self, acc: dict) -> None:
         token = acc.get("token", "")
@@ -1341,6 +1482,97 @@ class MainWindow(QMainWindow):
     def _delete_row(self, account_id: str) -> None:
         if delete_account(account_id):
             self._refresh_table()
+
+    def _set_probe_ui_busy(self, busy: bool, total: int = 0) -> None:
+        self._probing = busy
+        self.probe_selected_btn.setEnabled(not busy)
+        self.probe_all_btn.setEnabled(not busy)
+        self.probe_progress.setVisible(busy)
+        if busy:
+            self.probe_progress.setRange(0, max(total, 1))
+            self.probe_progress.setValue(0)
+        else:
+            self.probe_progress.setValue(0)
+
+    def _start_probe(self, account_ids: list[str]) -> None:
+        if self._probing:
+            return
+        ids = [aid for aid in account_ids if aid]
+        if not ids:
+            QMessageBox.information(self, "提示", "没有可探测的账号")
+            return
+        self._set_probe_ui_busy(True, len(ids))
+        self._append_log(
+            f"【探测】开始并发探测 {len(ids)} 条账号（{min(PROBE_MAX_WORKERS, len(ids))} 线程，仅 Token 鉴权）…"
+        )
+        self._run_bg(lambda: self.worker.do_probe_accounts(ids))
+
+    def _on_probe_selected(self) -> None:
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        if not rows:
+            QMessageBox.information(self, "提示", "请先选中要探测的账号")
+            return
+        accounts = load_accounts()
+        ids = [accounts[r].get("id", "") for r in rows if 0 <= r < len(accounts)]
+        self._start_probe(ids)
+
+    def _on_probe_all(self) -> None:
+        ids = [a.get("id", "") for a in load_accounts()]
+        self._start_probe(ids)
+
+    def _probe_single_async(self, account_id: str) -> None:
+        if not account_id or self._probing:
+            return
+        self._run_bg(lambda: self.worker.do_probe_accounts([account_id]))
+
+    @Slot(int, int, str)
+    def _on_probe_progress(self, done: int, total: int, email: str) -> None:
+        self.probe_progress.setMaximum(max(total, 1))
+        self.probe_progress.setValue(done)
+        if email:
+            self.probe_progress.setFormat(f"探测中 {done}/{total}: {email}")
+
+    @Slot(str, dict)
+    def _on_probe_item_done(self, account_id: str, result: dict) -> None:
+        self._refresh_table()
+
+    @Slot(bool, str)
+    def _on_probe_batch_done(self, ok: bool, msg: str) -> None:
+        self._set_probe_ui_busy(False)
+        self._append_log(f"【探测】{msg}")
+        self._refresh_table()
+
+    def _on_probe_settings_changed(self) -> None:
+        self._save_settings()
+        if self._probe_scheduled:
+            self._start_probe_schedule()
+
+    def _on_probe_schedule_toggled(self, checked: bool) -> None:
+        self._probe_scheduled = checked
+        self._save_settings()
+        if checked:
+            self._start_probe_schedule()
+        else:
+            self._probe_timer.stop()
+            self._append_log("已停止定时探测")
+
+    def _start_probe_schedule(self) -> None:
+        minutes = self.probe_interval_spin.value()
+        self._probe_timer.start(max(minutes, 5) * 60 * 1000)
+        self._append_log(f"定时探测已开启，间隔 {minutes} 分钟")
+
+    def _on_probe_schedule_tick(self) -> None:
+        if self._probing:
+            self._append_log("【探测】手动批量进行中，跳过本轮定时探测")
+            return
+        minutes = self.probe_interval_spin.value()
+        max_age = max(minutes, 5) * 60
+        accounts = get_accounts_needing_probe(max_age)
+        if not accounts:
+            return
+        ids = [a.get("id", "") for a in accounts if a.get("id")]
+        self._append_log(f"【探测】定时任务：{len(ids)} 条待重探")
+        self._start_probe(ids)
 
     def _require_ready(self) -> bool:
         if not self.api.is_logged_in:
@@ -1502,7 +1734,7 @@ class MainWindow(QMainWindow):
             email = data.get("email")
             token = data.get("token")
             if email and token:
-                add_account(
+                entry = add_account(
                     email=email,
                     token=token,
                     pwd=data.get("pwd") or data.get("password") or "",
@@ -1513,6 +1745,10 @@ class MainWindow(QMainWindow):
                 self.fetch_status.setText(f"拉取成功，已保存到账号库: {email}")
                 self._append_log(f"【拉取保存】已写入账号库: {email}（未登录 Cursor）")
                 self._refresh_table()
+                aid = entry.get("id", "")
+                if aid:
+                    self._append_log(f"【探测】拉取后自动探测: {email}")
+                    self._probe_single_async(aid)
             else:
                 self.fetch_status.setText(f"拉取失败: {msg}")
         else:
@@ -1638,6 +1874,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self._save_settings()
         self._poll_timer.stop()
+        self._probe_timer.stop()
+        self.worker.request_probe_stop()
         self._switch_cooldown_timer.stop()
         try:
             from core import seamless_server

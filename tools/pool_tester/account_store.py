@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -11,6 +12,7 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 _ACCOUNTS_FILE = os.path.join(_DATA_DIR, 'accounts.json')
 _CONFIG_FILE = os.path.join(_DATA_DIR, 'config.json')
 _AUTH_STATE_FILE = os.path.join(_DATA_DIR, 'auth_state.json')
+_save_lock = threading.Lock()
 
 
 def _now_iso() -> str:
@@ -55,8 +57,9 @@ def load_accounts() -> list[dict]:
 
 def save_accounts(accounts: list[dict]) -> None:
     _ensure_data_dir()
-    with open(_ACCOUNTS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(accounts, f, ensure_ascii=False, indent=2)
+    with _save_lock:
+        with open(_ACCOUNTS_FILE, 'w', encoding='utf-8') as f:
+            json.dump(accounts, f, ensure_ascii=False, indent=2)
 
 
 def add_account(
@@ -84,6 +87,7 @@ def add_account(
         if old.get('email') == email:
             entry['id'] = old.get('id', entry['id'])
             entry['status'] = old.get('status', 'available')
+            _clear_probe_fields(entry)
             accounts[i] = entry
             save_accounts(accounts)
             return entry
@@ -119,6 +123,65 @@ def mark_account_used(email: str) -> bool:
     if changed:
         save_accounts(accounts)
     return changed
+
+
+def _clear_probe_fields(entry: dict) -> None:
+    for key in ('probe_status', 'probe_percent', 'probe_wall_percent', 'probe_message', 'probed_at'):
+        entry.pop(key, None)
+
+
+def update_probe_result(account_id: str, probe: dict) -> bool:
+    """只更新指定账号的 probe_* 字段。throttled/network_error 不覆盖已有有效探测结果。"""
+    if not account_id:
+        return False
+    status = str(probe.get('probe_status') or '').lower()
+    if status in ('throttled', 'network_error'):
+        return False
+    accounts = load_accounts()
+    for a in accounts:
+        if a.get('id') != account_id:
+            continue
+        a['probe_status'] = status or 'unknown'
+        pct = probe.get('probe_percent')
+        wall = probe.get('probe_wall_percent')
+        a['probe_percent'] = pct if isinstance(pct, (int, float)) else None
+        a['probe_wall_percent'] = wall if isinstance(wall, (int, float)) else None
+        a['probe_message'] = str(probe.get('probe_message') or '')
+        a['probed_at'] = _now_iso()
+        save_accounts(accounts)
+        return True
+    return False
+
+
+def get_account_by_id(account_id: str) -> dict | None:
+    for a in load_accounts():
+        if a.get('id') == account_id:
+            return a
+    return None
+
+
+def get_accounts_needing_probe(max_age_seconds: int) -> list[dict]:
+    """返回从未探测或 probed_at 超过 max_age_seconds 的账号。"""
+    accounts = load_accounts()
+    if max_age_seconds <= 0:
+        return [a for a in accounts if not a.get('probed_at')]
+    now = datetime.now(timezone.utc).astimezone()
+    out: list[dict] = []
+    for a in accounts:
+        probed_at = a.get('probed_at')
+        if not probed_at:
+            out.append(a)
+            continue
+        try:
+            dt = datetime.fromisoformat(str(probed_at))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=now.tzinfo)
+            age = (now - dt.astimezone(now.tzinfo)).total_seconds()
+            if age >= max_age_seconds:
+                out.append(a)
+        except (TypeError, ValueError):
+            out.append(a)
+    return out
 
 
 def delete_account(account_id: str) -> bool:

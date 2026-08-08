@@ -155,6 +155,46 @@ QLabel#StatusBadgeExpired, QLabel#StatusBadgeDefault {
     font-weight: 800;
 }
 
+QLabel#StatusBadgeProbeOk {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+    border-radius: 14px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QLabel#StatusBadgeProbeWarn {
+    background: #ffedd5;
+    color: #c2410c;
+    border: 1px solid #fed7aa;
+    border-radius: 14px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QLabel#StatusBadgeProbeBad {
+    background: #fee2e2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: 14px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QLabel#StatusBadgeProbeMuted {
+    background: #f1f5f9;
+    color: #64748b;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
 QLabel#QuotaLabel {
     color: #0f766e;
     font-size: 13px;
