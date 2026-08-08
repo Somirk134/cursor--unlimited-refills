@@ -1,7 +1,8 @@
 {
   "remember": true,
   "email": "somirk134@gmail.com",
-  "redeem_code": "",
   "interval": 60,
-  "force_new": false
+  "force_new": true,
+  "force_full": false,
+  "verbose_log": false
 }
