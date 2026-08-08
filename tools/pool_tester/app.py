@@ -1,0 +1,1309 @@
+"""Pool tester desktop GUI.
+
+This file intentionally keeps business calls delegated to the existing
+ApiClient, SwitchBridge, account_store and config_bundle modules.
+"""
+from __future__ import annotations
+
+import json
+import os
+import random
+import sys
+import threading
+from datetime import datetime
+
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(os.path.dirname(CURRENT_DIR))
+SRC_DIR = os.path.join(ROOT_DIR, "src")
+for _path in (CURRENT_DIR, SRC_DIR):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from account_store import (
+    add_account,
+    clear_accounts,
+    delete_account,
+    export_csv,
+    load_accounts,
+    load_auth_state,
+    load_config,
+    save_config,
+    update_auth_state_from_init,
+)
+from auth_state import has_saved_user_session, save_local_activated_flag
+from config_bundle import (
+    config_paths,
+    current_device_code,
+    export_bundle,
+    import_bundle,
+    reset_device_code,
+)
+from switch_bridge import SwitchBridge, SwitchOutcome
+from seamless_bootstrap import sync_seamless_config, wire_seamless_server
+from ui_styles import APP_STYLESHEET
+from api.client import ApiClient
+
+
+SWITCH_COOLDOWN_SECONDS = 60
+NAV_ITEMS = ["授权登录", "设备克隆", "号池切号", "账号库", "日志"]
+
+
+def _truncate_text(text: str, max_len: int = 48) -> str:
+    text = str(text or "")
+    return text if len(text) <= max_len else text[: max_len - 1] + "…"
+
+
+def _format_expire_time(raw: str, unlimited: bool = False) -> str:
+    if unlimited:
+        return "长期有效"
+    raw = str(raw or "").strip()
+    if not raw:
+        return "—"
+    return raw.replace("T", " ")[:19]
+
+
+def _format_fetched_at(raw: str) -> str:
+    raw = str(raw or "").strip()
+    return raw.replace("T", " ")[:19] if raw else "—"
+
+
+def _status_label(status: str) -> tuple[str, str]:
+    s = str(status or "available").lower()
+    if s in ("available", "ok", "ready"):
+        return "可用", "StatusBadgeAvailable"
+    if s in ("used", "disabled", "bad"):
+        return "已用", "StatusBadgeExpired"
+    return status or "—", "StatusBadgeDefault"
+
+
+class AccountDetailDialog(QDialog):
+    """账号完整信息弹窗。"""
+
+    def __init__(self, acc: dict, parent=None):
+        super().__init__(parent)
+        self._acc = acc
+        self.setObjectName("AccountDetailDialog")
+        self.setWindowTitle("账号详情")
+        self.setMinimumWidth(620)
+        self.setMaximumWidth(760)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
+
+        title = QLabel(acc.get("email") or "未知账号")
+        title.setObjectName("DetailTitle")
+        root.addWidget(title)
+
+        panel = QFrame()
+        panel.setObjectName("DetailPanel")
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(18, 16, 18, 16)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+
+        rows = [
+            ("邮箱", acc.get("email", "")),
+            ("密码", acc.get("pwd") or "—"),
+            ("Token", acc.get("token", "")),
+            ("Refresh Token", acc.get("refresh_token", "")),
+            ("状态", acc.get("status", "")),
+            ("拉取时间", _format_fetched_at(acc.get("fetched_at", ""))),
+            ("消息", acc.get("api_message", "")),
+            ("账号 ID", acc.get("id", "")),
+        ]
+        for row, (key, value) in enumerate(rows):
+            key_lbl = QLabel(key)
+            key_lbl.setObjectName("DetailKey")
+            val_lbl = QLabel(str(value or "—"))
+            val_lbl.setObjectName("DetailValue")
+            val_lbl.setWordWrap(True)
+            copy_btn = QPushButton("复制")
+            copy_btn.setObjectName("DetailCopyBtn")
+            copy_btn.clicked.connect(lambda _=None, v=str(value or ""): self._copy(v))
+            grid.addWidget(key_lbl, row, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(val_lbl, row, 1)
+            grid.addWidget(copy_btn, row, 2, Qt.AlignmentFlag.AlignTop)
+
+        root.addWidget(panel)
+
+        raw_lbl = QLabel("原始响应")
+        raw_lbl.setObjectName("FieldLabel")
+        root.addWidget(raw_lbl)
+        raw_view = QTextEdit()
+        raw_view.setObjectName("DetailRawView")
+        raw_view.setReadOnly(True)
+        raw_view.setMinimumHeight(150)
+        raw_view.setText(json.dumps(acc.get("raw") or {}, ensure_ascii=False, indent=2))
+        root.addWidget(raw_view)
+
+        close_btn = QPushButton("关闭")
+        close_btn.setObjectName("PrimaryBtn")
+        close_btn.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(close_btn)
+        root.addLayout(row)
+
+    def _copy(self, text: str) -> None:
+        QApplication.clipboard().setText(text or "")
+
+
+class ApiWorker(QObject):
+    log = Signal(str)
+    login_done = Signal(bool, str, dict)
+    redeem_done = Signal(bool, str, dict)
+    init_done = Signal(bool, str, dict)
+    quota_done = Signal(bool, str, dict)
+    fetch_done = Signal(bool, str, dict)
+    switch_done = Signal(object)
+
+    def __init__(self, api: ApiClient, switcher: SwitchBridge):
+        super().__init__()
+        self.api = api
+        self.switcher = switcher
+
+    def do_login(self, email: str, password: str) -> None:
+        try:
+            raw = self.api.login(email, password)
+            self.login_done.emit(bool(raw.get("success")), raw.get("message") or ("登录成功" if raw.get("success") else "登录失败"), raw)
+        except Exception as e:
+            self.login_done.emit(False, str(e), {})
+
+    def do_redeem(self, code: str) -> None:
+        try:
+            raw = self.api.unified_redeem(code)
+            self.redeem_done.emit(bool(raw.get("success")), raw.get("message") or ("激活成功" if raw.get("success") else "激活失败"), raw)
+        except Exception as e:
+            self.redeem_done.emit(False, str(e), {})
+
+    def do_init(self) -> None:
+        try:
+            raw = self.api.init_device()
+            self.init_done.emit(bool(raw.get("success")), raw.get("message") or ("初始化成功" if raw.get("success") else "初始化失败"), raw)
+        except Exception as e:
+            self.init_done.emit(False, str(e), {})
+
+    def do_quota(self) -> None:
+        try:
+            raw = self.api.refresh_count()
+            self.quota_done.emit(bool(raw.get("success")), raw.get("message", ""), raw)
+        except Exception as e:
+            self.quota_done.emit(False, str(e), {})
+
+    def do_fetch(self, force_new: bool) -> None:
+        try:
+            raw = self.api.get_credentials(force_new=force_new)
+            self.fetch_done.emit(bool(raw.get("success")), raw.get("message") or ("领取成功" if raw.get("success") else "领取失败"), raw)
+        except Exception as e:
+            self.fetch_done.emit(False, str(e), {})
+
+    def do_switch_pool(self, force_new: bool, force_full: bool) -> None:
+        try:
+            self.switch_done.emit(self.switcher.switch_from_pool(force_new=force_new, force_full=force_full))
+        except Exception as e:
+            self.switch_done.emit(SwitchOutcome(False, str(e)))
+
+    def do_switch_local(self, email: str, token: str, refresh_token: str = "") -> None:
+        try:
+            self.switch_done.emit(self.switcher.switch_local_account(email, token, refresh_token))
+        except Exception as e:
+            self.switch_done.emit(SwitchOutcome(False, str(e), email=email))
+
+
+class MainWindow(QMainWindow):
+    auto_switch_sig = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("号池拉取 & 切号测试工具")
+        self.resize(1180, 760)
+        self.setMinimumSize(1040, 680)
+        self.setStyleSheet(APP_STYLESHEET)
+
+        self.api = ApiClient()
+        self.switcher = SwitchBridge(self.api, self._thread_log)
+        self.worker = ApiWorker(self.api, self.switcher)
+
+        self._device_activated = False
+        self._activation_code = ""
+        self._end_time = ""
+        self._unlimited = False
+        self._over_count = None
+        self._sum_count = None
+        self._fetching = False
+        self._poll_running = False
+        self._switching = False
+        self._switch_cooldown_remaining = 0
+        self._switch_from_pool = False
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.timeout.connect(self._on_poll_tick)
+        self._switch_cooldown_timer = QTimer(self)
+        self._switch_cooldown_timer.timeout.connect(self._on_switch_cooldown_tick)
+
+        self.auto_switch_sig.connect(self._on_auto_switched)
+        self._load_persisted_auth_state()
+        self._build_ui()
+        self._wire_worker()
+        self._load_settings()
+        self._refresh_device_display()
+        self._update_auth_ui()
+        self._refresh_table()
+        self._bootstrap_session()
+        self._start_seamless_server()
+
+    def _thread_log(self, text: str) -> None:
+        self.worker.log.emit(text)
+
+    def _start_seamless_server(self) -> None:
+        try:
+            port = wire_seamless_server(self.api, self._emit_auto_switched)
+            if port:
+                self._append_log(f"[pool_tester] seamless_server: {port}")
+        except Exception as e:
+            self._append_log(f"[pool_tester] seamless_server start failed: {e}")
+
+    def _emit_auto_switched(self, email: str) -> None:
+        self.auto_switch_sig.emit(email or "")
+
+    @Slot(str)
+    def _on_auto_switched(self, email: str) -> None:
+        self._append_log(f"【自动换号】已切换至 {email}")
+        self.switch_status.setText(f"自动换号成功: {email}")
+        self._refresh_inject_status()
+
+    def _sync_seamless_auto_switch(self) -> None:
+        if not self.api.is_logged_in:
+            return
+        try:
+            sync_seamless_config(self.api, self._append_log)
+        except Exception as e:
+            self._append_log(f"【自动换号】同步配置失败: {e}")
+
+    def _build_ui(self) -> None:
+        root = QWidget()
+        root.setObjectName("AppRoot")
+        self.setCentralWidget(root)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._build_sidebar())
+
+        content = QWidget()
+        content.setObjectName("ContentArea")
+        content_lay = QVBoxLayout(content)
+        content_lay.setContentsMargins(28, 24, 28, 24)
+        content_lay.setSpacing(18)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_page_auth())
+        self.stack.addWidget(self._build_page_device())
+        self.stack.addWidget(self._build_page_pool())
+        self.stack.addWidget(self._build_page_accounts())
+        self.stack.addWidget(self._build_page_logs())
+        content_lay.addWidget(self.stack)
+        layout.addWidget(content, 1)
+
+    def _build_sidebar(self) -> QFrame:
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(230)
+        sb = QVBoxLayout(sidebar)
+        sb.setContentsMargins(18, 22, 18, 18)
+        sb.setSpacing(14)
+
+        title = QLabel("号池测试工具")
+        title.setObjectName("SidebarTitle")
+        sub = QLabel("拉取 · 切号 · 风控")
+        sub.setObjectName("SidebarSub")
+        sb.addWidget(title)
+        sb.addWidget(sub)
+
+        self.nav_list = QListWidget()
+        self.nav_list.setObjectName("NavList")
+        self.nav_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for item in NAV_ITEMS:
+            QListWidgetItem(item, self.nav_list)
+        self.nav_list.setCurrentRow(0)
+        self.nav_list.currentRowChanged.connect(self._goto_page)
+        sb.addWidget(self.nav_list, 1)
+
+        self.sidebar_status = QFrame()
+        self.sidebar_status.setObjectName("SidebarStatus")
+        st = QGridLayout(self.sidebar_status)
+        st.setContentsMargins(14, 12, 14, 12)
+        st.setHorizontalSpacing(8)
+        st.setVerticalSpacing(8)
+        self.chip_login = QLabel("未登录")
+        self.chip_login.setObjectName("SidebarStatValueLong")
+        self.chip_activated = QLabel("未激活")
+        self.chip_activated.setObjectName("SidebarStatValue")
+        self.chip_quota = QLabel("额度 —")
+        self.chip_quota.setObjectName("SidebarStatValue")
+        self.chip_expire = QLabel("—")
+        self.chip_expire.setObjectName("SidebarStatValueLong")
+        self.chip_inject = QLabel("注入 —")
+        self.chip_inject.setObjectName("SidebarStatValue")
+        pairs = [
+            ("登录", self.chip_login),
+            ("激活", self.chip_activated),
+            ("额度", self.chip_quota),
+            ("到期", self.chip_expire),
+            ("注入", self.chip_inject),
+        ]
+        for row, (label, value) in enumerate(pairs):
+            l = QLabel(label)
+            l.setObjectName("SidebarStatLabel")
+            st.addWidget(l, row, 0)
+            st.addWidget(value, row, 1)
+        sb.addWidget(self.sidebar_status)
+        return sidebar
+
+    def _goto_page(self, index: int) -> None:
+        self.stack.setCurrentIndex(max(0, index))
+        if self.nav_list.currentRow() != index:
+            self.nav_list.setCurrentRow(index)
+
+    def _page_header(self, title: str, desc: str) -> QWidget:
+        head = QWidget()
+        lay = QVBoxLayout(head)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        title_lbl = QLabel(title)
+        title_lbl.setObjectName("PageTitle")
+        desc_lbl = QLabel(desc)
+        desc_lbl.setObjectName("PageDesc")
+        desc_lbl.setWordWrap(True)
+        lay.addWidget(title_lbl)
+        lay.addWidget(desc_lbl)
+        return head
+
+    def _panel(self) -> QFrame:
+        p = QFrame()
+        p.setObjectName("Panel")
+        lay = QVBoxLayout(p)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+        return p
+
+    def _vfield(self, label: str, widget: QWidget) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lbl = QLabel(label)
+        lbl.setObjectName("FieldLabel")
+        lay.addWidget(lbl)
+        lay.addWidget(widget)
+        return w
+
+    def _scroll_page(self, inner: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(inner)
+        return scroll
+
+    def _set_auth_stat(self, key: str, value: str, tooltip: str = "") -> None:
+        label = self._auth_stat_labels.get(key)
+        if label:
+            label.setText(value)
+            label.setToolTip(tooltip or value)
+
+    def _load_persisted_auth_state(self) -> None:
+        state = load_auth_state()
+        self._device_activated = bool(state.get("activated") or state.get("banned"))
+        self._activation_code = state.get("activation_code") or ""
+        self._end_time = state.get("end_time") or ""
+        self._unlimited = bool(state.get("unlimited"))
+        self._over_count = state.get("over_count")
+        self._sum_count = state.get("sum_count")
+
+    def _quota_display_text(self) -> str:
+        if self._unlimited:
+            return "无限"
+        if self._sum_count is None and self._over_count is None:
+            return "—"
+        return f"{self._over_count or 0} / {self._sum_count or 0}"
+
+    def _build_page_auth(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        root.addWidget(self._page_header("授权登录", "登录账号、激活设备，查看当前绑定状态。"))
+
+        split = QHBoxLayout()
+        split.setSpacing(16)
+
+        login_panel = self._panel()
+        lp = login_panel.layout()
+        section = QLabel("账号登录")
+        section.setObjectName("AuthSectionTitle")
+        self.email_input = QLineEdit()
+        self.email_input.setPlaceholderText("请输入邮箱")
+        self.password_input = QLineEdit()
+        self.password_input.setPlaceholderText("请输入密码")
+        self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.remember_cb = QCheckBox("记住邮箱")
+        self.login_btn = QPushButton("登录")
+        self.login_btn.setObjectName("PrimaryBtn")
+        self.login_btn.clicked.connect(self._on_login)
+        self.password_input.returnPressed.connect(self._on_login)
+        lp.addWidget(section)
+        lp.addWidget(self._vfield("邮箱", self.email_input))
+        lp.addWidget(self._vfield("密码", self.password_input))
+        lp.addWidget(self.remember_cb)
+        lp.addWidget(self.login_btn)
+        lp.addStretch(1)
+
+        state_panel = self._panel()
+        sp = state_panel.layout()
+        top = QHBoxLayout()
+        title = QLabel("设备状态")
+        title.setObjectName("AuthSectionTitle")
+        self.status_badge = QLabel("未激活")
+        self.status_badge.setObjectName("StatusBadgeExpired")
+        self.init_btn = QPushButton("刷新")
+        self.init_btn.clicked.connect(self._on_init)
+        copy_btn = QPushButton("复制 ID")
+        copy_btn.clicked.connect(self._on_copy_device_code)
+        top.addWidget(title)
+        top.addWidget(self.status_badge)
+        top.addStretch(1)
+        top.addWidget(self.init_btn)
+        top.addWidget(copy_btn)
+        sp.addLayout(top)
+
+        card = QFrame()
+        card.setObjectName("StatusCard")
+        grid = QGridLayout(card)
+        grid.setContentsMargins(16, 14, 16, 14)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(12)
+        self._auth_stat_labels = {}
+        rows = [
+            ("到期时间", "expire", "AuthExpireValue"),
+            ("剩余额度", "quota", "KvValue"),
+            ("绑定账号", "account", "KvValue"),
+            ("激活码", "code", "KvValueMono"),
+            ("设备 ID", "device", "KvValueMono"),
+        ]
+        for row, (key_text, key, value_obj) in enumerate(rows):
+            k = QLabel(key_text)
+            k.setObjectName("KvKey")
+            v = QLabel("—")
+            v.setObjectName(value_obj)
+            v.setWordWrap(True)
+            self._auth_stat_labels[key] = v
+            grid.addWidget(k, row, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(v, row, 1)
+        sp.addWidget(card)
+
+        divider = QFrame()
+        divider.setObjectName("AuthDivider")
+        divider.setFixedHeight(1)
+        sp.addWidget(divider)
+
+        redeem_title = QLabel("填写授权码以激活本机")
+        redeem_title.setObjectName("FieldLabel")
+        self.redeem_input = QLineEdit()
+        self.redeem_input.setPlaceholderText("授权码")
+        self.redeem_btn = QPushButton("激活")
+        self.redeem_btn.setObjectName("PrimaryBtn")
+        self.redeem_btn.clicked.connect(self._on_redeem)
+        redeem_row = QHBoxLayout()
+        redeem_row.addWidget(self.redeem_input, 1)
+        redeem_row.addWidget(self.redeem_btn)
+        hint = QLabel("一码一机，请勿重复绑定。")
+        hint.setObjectName("HintLabel")
+        sp.addWidget(redeem_title)
+        sp.addLayout(redeem_row)
+        sp.addWidget(hint)
+
+        split.addWidget(login_panel, 1)
+        split.addWidget(state_panel, 2)
+        root.addLayout(split, 1)
+        return page
+
+    def _build_page_device(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        root.addWidget(self._page_header("设备克隆", "导出或导入设备配置，用于虚拟机风控测试。"))
+        panel = self._panel()
+        panel.setMaximumWidth(860)
+        p = panel.layout()
+
+        self.device_code_label = QLabel("—")
+        self.device_code_label.setObjectName("KvValueMono")
+        self.device_code_label.setWordWrap(True)
+        self.config_dir_label = QLabel("—")
+        self.config_dir_label.setObjectName("KvValueMono")
+        self.config_dir_label.setWordWrap(True)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
+        for row, (name, widget) in enumerate([("Device Code", self.device_code_label), ("配置目录", self.config_dir_label)]):
+            k = QLabel(name)
+            k.setObjectName("KvKey")
+            grid.addWidget(k, row, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(widget, row, 1)
+        p.addLayout(grid)
+
+        row = QHBoxLayout()
+        copy_btn = QPushButton("复制")
+        copy_btn.clicked.connect(self._on_copy_device_code)
+        export_btn = QPushButton("导出克隆包")
+        export_btn.clicked.connect(self._on_export_bundle)
+        import_btn = QPushButton("导入克隆包")
+        import_btn.clicked.connect(self._on_import_bundle)
+        reset_btn = QPushButton("重置 Device Code")
+        reset_btn.setObjectName("DangerBtn")
+        reset_btn.clicked.connect(self._on_reset_device_code)
+        for btn in (copy_btn, export_btn, import_btn, reset_btn):
+            row.addWidget(btn)
+        row.addStretch(1)
+        p.addLayout(row)
+        banner = QLabel("克隆流程：物理机导出 → 复制到虚拟机 → 导入 → 检查设备状态 → 拉号，观察风控。")
+        banner.setObjectName("InfoBanner")
+        p.addWidget(banner)
+        root.addWidget(panel)
+        root.addStretch(1)
+        return page
+
+    def _build_page_pool(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        root.addWidget(self._page_header("号池切号", "从号池拉取账号保存，或直接切号登录 Cursor。"))
+
+        split = QHBoxLayout()
+        split.setSpacing(16)
+
+        switch_panel = self._panel()
+        sp = switch_panel.layout()
+        title = QLabel("Cursor 切号")
+        title.setObjectName("AuthSectionTitle")
+        self.inject_label = QLabel("检测注入状态中…")
+        self.inject_label.setObjectName("HintLabel")
+        self.force_full_cb = QCheckBox("强制完整重启（无感失败或账号不可用时勾选）")
+        self.switch_pool_btn = QPushButton("从号池获取并登录 Cursor")
+        self.switch_pool_btn.setObjectName("PrimaryBtn")
+        self.switch_pool_btn.clicked.connect(self._on_switch_from_pool)
+        self.switch_cooldown_bar = QProgressBar()
+        self.switch_cooldown_bar.setFormat("风控冷却 %v / %m 秒")
+        self.switch_cooldown_bar.setVisible(False)
+        self.switch_status = QLabel(f"切号成功后强制冷却 {SWITCH_COOLDOWN_SECONDS} 秒。已注入 Cursor 时，429/限流由主程序 seamless 自动换号（与助手一致）。")
+        self.switch_status.setObjectName("InfoBanner")
+        sp.addWidget(title)
+        sp.addWidget(self.inject_label)
+        sp.addWidget(self.force_full_cb)
+        sp.addWidget(self.switch_pool_btn)
+        sp.addWidget(self.switch_cooldown_bar)
+        sp.addWidget(self.switch_status)
+        sp.addStretch(1)
+
+        fetch_panel = self._panel()
+        fp = fetch_panel.layout()
+        title2 = QLabel("号池拉取")
+        title2.setObjectName("AuthSectionTitle")
+        top = QHBoxLayout()
+        self.interval_spin = QSpinBox()
+        self.interval_spin.setRange(5, 3600)
+        self.interval_spin.setSuffix(" 秒")
+        self.interval_spin.setValue(60)
+        self.interval_jitter_spin = QSpinBox()
+        self.interval_jitter_spin.setRange(0, 600)
+        self.interval_jitter_spin.setPrefix("+随机 ")
+        self.interval_jitter_spin.setSuffix(" 秒")
+        self.interval_jitter_spin.setToolTip("在基础间隔上额外随机等待 0~N 秒，避免固定节奏被判定频繁")
+        top.addWidget(QLabel("间隔"))
+        top.addWidget(self.interval_spin)
+        top.addWidget(self.interval_jitter_spin)
+        top.addStretch(1)
+        self.force_new_cb = QCheckBox("force_new（强制新号）")
+        self.quota_label = QLabel("剩余额度: —")
+        self.quota_label.setObjectName("QuotaLabel")
+        self.fetch_once_btn = QPushButton("拉取一次")
+        self.fetch_once_btn.clicked.connect(self._on_fetch_once)
+        self.poll_btn = QPushButton("开始定时拉取")
+        self.poll_btn.clicked.connect(self._toggle_poll)
+        quota_btn = QPushButton("刷新额度")
+        quota_btn.clicked.connect(self._on_quota)
+        btns = QHBoxLayout()
+        for btn in (self.fetch_once_btn, self.poll_btn, quota_btn):
+            btns.addWidget(btn)
+        btns.addStretch(1)
+        self.fetch_progress = QProgressBar()
+        self.fetch_progress.setRange(0, 0)
+        self.fetch_progress.setVisible(False)
+        self.fetch_status = QLabel("定时拉取仅保存到账号库，不登录 Cursor。Cursor 内 429 自动换号走 seamless_server（需已注入）。")
+        self.fetch_status.setObjectName("InfoBanner")
+        fp.addWidget(title2)
+        fp.addLayout(top)
+        fp.addWidget(self.force_new_cb)
+        fp.addWidget(self.quota_label)
+        fp.addLayout(btns)
+        fp.addWidget(self.fetch_progress)
+        fp.addWidget(self.fetch_status)
+        fp.addStretch(1)
+
+        split.addWidget(switch_panel, 1)
+        split.addWidget(fetch_panel, 1)
+        root.addLayout(split, 1)
+        return page
+
+    def _build_page_accounts(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        header = QHBoxLayout()
+        header.addWidget(self._page_header("账号库", "本地保存的拉取账号，可一键登录 Cursor。"), 1)
+        export_btn = QPushButton("导出 CSV")
+        export_btn.clicked.connect(self._on_export)
+        clear_btn = QPushButton("清空")
+        clear_btn.setObjectName("DangerBtn")
+        clear_btn.clicked.connect(self._on_clear_accounts)
+        header.addWidget(export_btn)
+        header.addWidget(clear_btn)
+        root.addLayout(header)
+
+        self.accounts_empty_wrap = QLabel("暂无账号，请先在「号池切号」页面拉取账号。")
+        self.accounts_empty_wrap.setObjectName("HintLabel")
+        root.addWidget(self.accounts_empty_wrap)
+
+        self.table = QTableWidget(0, 6)
+        self.table.setObjectName("AccountTable")
+        self.table.setHorizontalHeaderLabels(["邮箱", "状态", "拉取时间", "消息", "Token", "操作"])
+        self.table.setAlternatingRowColors(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        header_view = self.table.horizontalHeader()
+        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        root.addWidget(self.table, 1)
+        return page
+
+    def _build_page_logs(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        header = QHBoxLayout()
+        header.addWidget(self._page_header("日志", "API 请求与操作记录。"), 1)
+        self.verbose_log_cb = QCheckBox("完整 JSON")
+        clear_btn = QPushButton("清空")
+        clear_btn.clicked.connect(self._on_clear_log)
+        header.addWidget(self.verbose_log_cb)
+        header.addWidget(clear_btn)
+        root.addLayout(header)
+        self.log_view = QTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setFont(QFont("Consolas", 10))
+        root.addWidget(self.log_view, 1)
+        return page
+
+    def _update_header_chips(self) -> None:
+        email = self.api.user_info.get("email", "") if self.api.is_logged_in else ""
+        self.chip_login.setText(email or ("已登录" if self.api.is_logged_in else "未登录"))
+        self.chip_login.setToolTip(email or self.chip_login.text())
+        self.chip_activated.setText("已激活" if self._device_activated else "未激活")
+        self.chip_quota.setText(self._quota_display_text())
+        self.chip_expire.setText(_format_expire_time(self._end_time, self._unlimited))
+        self.chip_inject.setText("开启" if "已开启" in self.inject_label.text() else "关闭")
+
+    def _wire_worker(self) -> None:
+        self.worker.log.connect(self._append_log)
+        self.worker.login_done.connect(self._on_login_done)
+        self.worker.redeem_done.connect(self._on_redeem_done)
+        self.worker.init_done.connect(self._on_init_done)
+        self.worker.quota_done.connect(self._on_quota_done)
+        self.worker.fetch_done.connect(self._on_fetch_done)
+        self.worker.switch_done.connect(self._on_switch_done)
+
+    def _run_bg(self, fn) -> None:
+        threading.Thread(target=fn, daemon=True).start()
+
+    @Slot(str)
+    def _append_log(self, text: str) -> None:
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.log_view.append(f"[{ts}] {text}")
+        self.log_view.ensureCursorVisible()
+
+    def _log_json(self, raw: dict) -> None:
+        if self.verbose_log_cb.isChecked():
+            self._append_log(json.dumps(raw, ensure_ascii=False, indent=2))
+
+    def _refresh_device_display(self) -> None:
+        paths = config_paths()
+        code = current_device_code() or self.api.device.code
+        self.device_code_label.setText(code or "—")
+        self.config_dir_label.setText(paths.get("config_dir", "—"))
+        self._set_auth_stat("device", code or "—")
+
+    def _reload_api_client(self) -> None:
+        self.api = ApiClient()
+        self.switcher = SwitchBridge(self.api, self._thread_log)
+        self.worker.api = self.api
+        self.worker.switcher = self.switcher
+        try:
+            from core import seamless_server
+
+            seamless_server.set_api_client(self.api)
+        except Exception:
+            pass
+        self._append_log("导入/重置配置后重建 ApiClient，使内存中的 device_code / token 与磁盘一致。")
+
+    def _on_copy_device_code(self) -> None:
+        text = self.device_code_label.text().strip()
+        QApplication.clipboard().setText(text)
+        self._append_log(f"已复制 device_code: {text}")
+
+    def _on_export_bundle(self) -> None:
+        default = f"wuxian-clone-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+        path, _ = QFileDialog.getSaveFileName(self, "导出克隆包", default, "JSON (*.json)")
+        if not path:
+            return
+        try:
+            info = export_bundle(path)
+            self._append_log(f"已导出克隆包: {path}\n  device_code={info.get('device_code')}\n  含登录会话={info.get('has_user')}  本地激活标记={info.get('activated')}\n  ⚠ 含 token，请勿泄露")
+            QMessageBox.information(self, "导出成功", f"已保存到:\n{path}\n\ndevice_code: {info.get('device_code')}\n含登录 token: {'是' if info.get('has_user') else '否'}\n\n将此文件复制到虚拟机后，点「导入克隆包」即可模拟同一设备。")
+        except Exception as e:
+            QMessageBox.warning(self, "导出失败", str(e))
+
+    def _on_import_bundle(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "导入克隆包", "", "JSON (*.json)")
+        if not path:
+            return
+        reply = QMessageBox.warning(
+            self,
+            "确认导入",
+            "导入将覆盖本机 device.json / user.json / 激活标记，\n使本机与服务端视为「同一设备」。\n\n用于虚拟机克隆测试。继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            info = import_bundle(path)
+            self._reload_api_client()
+            self._refresh_device_display()
+            self._update_auth_ui()
+            self._append_log(f"已导入克隆包\n  device_code={info.get('device_code')}\n  用户={info.get('user_email') or '(无)'}\n  导出时间={info.get('exported_at') or '未知'}\n  来源={info.get('source_config_dir')}")
+            QMessageBox.information(self, "导入成功", f"device_code: {info.get('device_code')}\n用户: {info.get('user_email') or '未包含登录会话'}\n\n建议点击「检查设备状态」验证服务端是否认可此设备。")
+        except Exception as e:
+            QMessageBox.warning(self, "导入失败", str(e))
+
+    def _on_reset_device_code(self) -> None:
+        reply = QMessageBox.warning(
+            self,
+            "确认重置",
+            "将生成新的 device_code，服务端会视为「新设备」。\n当前激活绑定会失效，需重新激活授权码。\n\n继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        old, new = reset_device_code()
+        self._reload_api_client()
+        self._device_activated = False
+        self._activation_code = ""
+        self._refresh_device_display()
+        self._update_auth_ui()
+        self._append_log(f"已重置 device_code\n  旧: {old or '(无)'}\n  新: {new}")
+        QMessageBox.information(self, "已重置", f"新 device_code:\n{new}\n\n请重新登录并激活授权码（若需测试新设备风控）。")
+
+    def _bootstrap_session(self) -> None:
+        if self.api.is_logged_in:
+            email = self.api.user_info.get("email") or "(未知邮箱)"
+            self._append_log(f"已从本地恢复登录会话: {email}")
+            if not self.email_input.text().strip():
+                self.email_input.setText(self.api.user_info.get("email", ""))
+            self._on_init()
+            self._sync_seamless_auto_switch()
+        elif has_saved_user_session():
+            self._append_log("检测到本地会话文件，但 token 可能已失效，请重新登录")
+        if self._device_activated:
+            self._append_log("本地标记: 本机曾激活过，正在向服务端确认…")
+
+    def _update_auth_ui(self) -> None:
+        email = self.api.user_info.get("email", "") if self.api.is_logged_in else ""
+        self._set_auth_stat("account", email or "—")
+        self._set_auth_stat("expire", _format_expire_time(self._end_time, self._unlimited))
+        self._set_auth_stat("quota", self._quota_display_text())
+        self._set_auth_stat("code", self._activation_code or "—")
+        self._set_auth_stat("device", current_device_code() or self.api.device.code or "—")
+        if self._device_activated:
+            self.status_badge.setText("已激活")
+            self.status_badge.setObjectName("StatusBadgeAvailable")
+        else:
+            self.status_badge.setText("未激活")
+            self.status_badge.setObjectName("StatusBadgeExpired")
+        self.status_badge.style().unpolish(self.status_badge)
+        self.status_badge.style().polish(self.status_badge)
+        self.redeem_btn.setEnabled(not self._device_activated)
+        self._update_header_chips()
+        self._refresh_inject_status()
+
+    def _refresh_inject_status(self) -> None:
+        try:
+            injected = self.switcher.is_injected()
+        except Exception:
+            injected = False
+        mode = "无感热替换" if injected and not self.force_full_cb.isChecked() else "完整重启"
+        self.inject_label.setText(f"无感注入: {'已开启' if injected else '未开启'}  ·  切号模式: {mode}")
+        self._update_header_chips()
+
+    def _apply_init_data(self, raw: dict) -> None:
+        data = raw.get("data") or {}
+        if data:
+            self._device_activated = bool(data.get("activated"))
+            self._activation_code = data.get("activation_code") or data.get("card_key") or self._activation_code
+            self._end_time = data.get("end_time") or self._end_time
+            self._unlimited = bool(data.get("unlimited"))
+            self._over_count = data.get("over_count")
+            self._sum_count = data.get("sum_count")
+            update_auth_state_from_init(data)
+            save_local_activated_flag(self._device_activated)
+        self._update_auth_ui()
+
+    def _set_email_field(self, email: str) -> None:
+        self.email_input.setText(email or "")
+        self.email_input.setCursorPosition(0)
+
+    def _load_settings(self) -> None:
+        cfg = load_config()
+        self.remember_cb.setChecked(bool(cfg.get("remember")))
+        if cfg.get("email"):
+            self._set_email_field(cfg.get("email", ""))
+        self.interval_spin.setValue(int(cfg.get("interval", 60) or 60))
+        self.interval_jitter_spin.setValue(int(cfg.get("interval_jitter", 0) or 0))
+        self.force_new_cb.setChecked(bool(cfg.get("force_new", False)))
+        self.force_full_cb.setChecked(bool(cfg.get("force_full", False)))
+        self.verbose_log_cb.setChecked(bool(cfg.get("verbose_log", False)))
+
+    def _save_settings(self) -> None:
+        save_config(
+            {
+                "remember": self.remember_cb.isChecked(),
+                "email": self.email_input.text().strip() if self.remember_cb.isChecked() else "",
+                "interval": self.interval_spin.value(),
+                "interval_jitter": self.interval_jitter_spin.value(),
+                "force_new": self.force_new_cb.isChecked(),
+                "force_full": self.force_full_cb.isChecked(),
+                "verbose_log": self.verbose_log_cb.isChecked(),
+            }
+        )
+
+    def _make_status_badge(self, status: str) -> QLabel:
+        text, obj = _status_label(status)
+        badge = QLabel(text)
+        badge.setObjectName(obj)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        return badge
+
+    def _make_table_action_buttons(self, acc: dict) -> QWidget:
+        wrap = QWidget()
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        detail = QPushButton("详情")
+        detail.setObjectName("TableBtnDetail")
+        detail.clicked.connect(lambda _=None, a=acc: self._show_account_detail(a))
+        login = QPushButton("登录")
+        login.setObjectName("TableBtn")
+        login.clicked.connect(lambda _=None, a=acc: self._on_switch_local(a))
+        copy = QPushButton("复制")
+        copy.setObjectName("TableBtnSecondary")
+        copy.clicked.connect(lambda _=None, a=acc: self._copy_token(a))
+        delete = QPushButton("删除")
+        delete.setObjectName("DangerTableBtn")
+        delete.clicked.connect(lambda _=None, aid=acc.get("id", ""): self._delete_row(aid))
+        for btn in (detail, login, copy, delete):
+            lay.addWidget(btn)
+        return wrap
+
+    def _show_account_detail(self, acc: dict) -> None:
+        AccountDetailDialog(acc, self).exec()
+
+    def _refresh_table(self) -> None:
+        accounts = load_accounts()
+        self.accounts_empty_wrap.setVisible(not accounts)
+        self.table.setVisible(bool(accounts))
+        self.table.setRowCount(len(accounts))
+        for row, acc in enumerate(accounts):
+            self.table.setRowHeight(row, 42)
+            items = [
+                acc.get("email", ""),
+                "",
+                _format_fetched_at(acc.get("fetched_at", "")),
+                _truncate_text(acc.get("api_message", "") or "—", 42),
+                _truncate_text(acc.get("token", ""), 18),
+            ]
+            for col, value in enumerate(items):
+                if col == 1:
+                    continue
+                item = QTableWidgetItem(value)
+                item.setToolTip(str(value))
+                self.table.setItem(row, col, item)
+            self.table.setCellWidget(row, 1, self._make_status_badge(acc.get("status", "available")))
+            self.table.setCellWidget(row, 5, self._make_table_action_buttons(acc))
+
+    def _copy_token(self, acc: dict) -> None:
+        token = acc.get("token", "")
+        if not token:
+            QMessageBox.warning(self, "提示", "无 Token")
+            return
+        QApplication.clipboard().setText(token)
+        self._append_log(f"已复制 Token: {acc.get('email', '')}")
+
+    def _delete_row(self, account_id: str) -> None:
+        if delete_account(account_id):
+            self._refresh_table()
+
+    def _require_ready(self) -> bool:
+        if not self.api.is_logged_in:
+            QMessageBox.warning(self, "提示", "请先登录")
+            return False
+        if not self._device_activated:
+            QMessageBox.warning(self, "提示", "本机未激活，请先激活授权码后再操作")
+            return False
+        return True
+
+    def _on_login(self) -> None:
+        email = self.email_input.text().strip()
+        password = self.password_input.text()
+        if not email or not password:
+            QMessageBox.warning(self, "提示", "请填写邮箱和密码")
+            return
+        self.login_btn.setEnabled(False)
+        self._append_log(f"登录: {email}")
+        self._run_bg(lambda: self.worker.do_login(email, password))
+
+    @Slot(bool, str, dict)
+    def _on_login_done(self, ok: bool, msg: str, raw: dict) -> None:
+        self.login_btn.setEnabled(True)
+        self._append_log(f"登录 {'成功' if ok else '失败'}: {msg}")
+        self._log_json(raw)
+        if ok:
+            self.password_input.clear()
+            self._save_settings()
+            self._update_auth_ui()
+            self._sync_seamless_auto_switch()
+            self._on_init()
+        else:
+            QMessageBox.warning(self, "登录失败", msg)
+
+    def _on_redeem(self) -> None:
+        if self._device_activated:
+            QMessageBox.information(self, "无需激活", f"本机已激活，请勿重复绑定授权码。\n当前码: {self._activation_code or '(未知)'}")
+            return
+        code = self.redeem_input.text().strip()
+        if not code:
+            QMessageBox.warning(self, "提示", "请填写授权码")
+            return
+        if not self.api.is_logged_in:
+            QMessageBox.warning(self, "提示", "请先登录")
+            return
+        reply = QMessageBox.question(self, "确认激活", "每个授权码只能绑定一台机器。\n确认在本机激活？")
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self.redeem_btn.setEnabled(False)
+        self._append_log(f"激活授权码: {code[:4]}***")
+        self._run_bg(lambda: self.worker.do_redeem(code))
+
+    @Slot(bool, str, dict)
+    def _on_redeem_done(self, ok: bool, msg: str, raw: dict) -> None:
+        self.redeem_btn.setEnabled(not ok)
+        self._append_log(f"激活 {'成功' if ok else '失败'}: {msg}")
+        self._log_json(raw)
+        if ok:
+            self.redeem_input.clear()
+            self._on_init()
+            self._on_quota()
+        else:
+            QMessageBox.warning(self, "激活失败", msg)
+
+    def _on_init(self) -> None:
+        self.init_btn.setEnabled(False)
+        self._append_log("检查设备状态 (init_device)…")
+        self._run_bg(self.worker.do_init)
+
+    @Slot(bool, str, dict)
+    def _on_init_done(self, ok: bool, msg: str, raw: dict) -> None:
+        self.init_btn.setEnabled(True)
+        if ok:
+            self._apply_init_data(raw)
+        self._append_log(msg if ok else f"init_device 失败: {msg}")
+        self._log_json(raw)
+
+    def _on_quota(self) -> None:
+        self._run_bg(self.worker.do_quota)
+
+    @Slot(bool, str, dict)
+    def _on_quota_done(self, ok: bool, msg: str, raw: dict) -> None:
+        if not ok:
+            self._append_log(f"额度查询失败: {msg}")
+            return
+        data = raw.get("data") or {}
+        self._unlimited = bool(data.get("unlimited"))
+        self._over_count = data.get("over_count", self._over_count)
+        self._sum_count = data.get("sum_count", self._sum_count)
+        self.quota_label.setText(f"剩余额度: {'无限' if self._unlimited else self._quota_display_text()}")
+        self._update_auth_ui()
+
+    def _poll_wait_seconds(self) -> tuple[int, int, int]:
+        base = self.interval_spin.value()
+        jitter = random.randint(0, self.interval_jitter_spin.value()) if self.interval_jitter_spin.value() > 0 else 0
+        return base + jitter, base, jitter
+
+    def _schedule_next_poll(self) -> None:
+        if not self._poll_running:
+            return
+        wait, base, jitter = self._poll_wait_seconds()
+        self._poll_timer.start(wait * 1000)
+        extra = f" + 随机 {jitter}s" if jitter else ""
+        self._append_log(f"下次拉取: {wait}s 后（基础 {base}s{extra}）")
+
+    def _on_fetch_once(self) -> None:
+        if self._require_ready():
+            self._do_fetch()
+
+    def _toggle_poll(self) -> None:
+        if self._poll_running:
+            self._poll_running = False
+            self._poll_timer.stop()
+            self.poll_btn.setText("开始定时拉取")
+            self._append_log("已停止定时拉取")
+            return
+        if not self._require_ready():
+            return
+        self._poll_running = True
+        self.poll_btn.setText("停止拉取")
+        self._append_log(f"开始定时拉取，基础间隔 {self.interval_spin.value()}s，随机 +0~{self.interval_jitter_spin.value()}s（仅保存，不自动切号）")
+        self._do_fetch()
+
+    def _on_poll_tick(self) -> None:
+        if self._poll_running:
+            self._do_fetch()
+
+    def _do_fetch(self) -> None:
+        if self._fetching:
+            self.fetch_status.setText("正在从号池拉取账号，请稍候…")
+            return
+        self._fetching = True
+        self.fetch_once_btn.setEnabled(False)
+        self.poll_btn.setEnabled(False)
+        self.fetch_progress.setVisible(True)
+        force_new = self.force_new_cb.isChecked()
+        self._append_log(f"【拉取保存】get_credentials(force_new={force_new}) …")
+        self._run_bg(lambda: self.worker.do_fetch(force_new))
+
+    @Slot(bool, str, dict)
+    def _on_fetch_done(self, ok: bool, msg: str, raw: dict) -> None:
+        self._fetching = False
+        self.fetch_once_btn.setEnabled(True)
+        self.poll_btn.setEnabled(True)
+        self.fetch_progress.setVisible(False)
+        self._append_log(f"【拉取保存】{'成功' if ok else '失败'}: {msg}")
+        self._log_json(raw)
+        if ok:
+            data = raw.get("data") or {}
+            email = data.get("email")
+            token = data.get("token")
+            if email and token:
+                add_account(
+                    email=email,
+                    token=token,
+                    pwd=data.get("pwd") or data.get("password") or "",
+                    refresh_token=data.get("refresh_token") or "",
+                    api_message=msg,
+                    raw=data,
+                )
+                self.fetch_status.setText(f"拉取成功，已保存到账号库: {email}")
+                self._append_log(f"【拉取保存】已写入账号库: {email}（未登录 Cursor）")
+                self._refresh_table()
+            else:
+                self.fetch_status.setText(f"拉取失败: {msg}")
+        else:
+            self.fetch_status.setText(f"拉取失败: {msg}")
+        if self._poll_running:
+            self._schedule_next_poll()
+
+    def _update_switch_pool_btn(self) -> None:
+        if self._switching:
+            self.switch_pool_btn.setEnabled(False)
+            self.switch_pool_btn.setText("切号进行中…")
+            return
+        if self._switch_cooldown_remaining > 0:
+            self.switch_pool_btn.setEnabled(False)
+            self.switch_pool_btn.setText(f"冷却中，请等待 {self._switch_cooldown_remaining} 秒")
+            self.switch_cooldown_bar.setVisible(True)
+            self.switch_cooldown_bar.setValue(SWITCH_COOLDOWN_SECONDS - self._switch_cooldown_remaining)
+            return
+        self.switch_pool_btn.setEnabled(True)
+        self.switch_pool_btn.setText("从号池获取并登录 Cursor")
+        self.switch_cooldown_bar.setVisible(False)
+
+    def _start_switch_cooldown(self, seconds: int) -> None:
+        self._switch_cooldown_remaining = seconds
+        self.switch_cooldown_bar.setRange(0, seconds)
+        self.switch_cooldown_bar.setValue(0)
+        self.switch_cooldown_bar.setVisible(True)
+        self._switch_cooldown_timer.start(1000)
+        self._update_switch_pool_btn()
+        self.switch_status.setText(f"切号成功，已进入 {seconds} 秒风控冷却，冷却结束后可再次切号。")
+        self._append_log(f"切号冷却开始: {seconds}s")
+
+    def _on_switch_cooldown_tick(self) -> None:
+        self._switch_cooldown_remaining -= 1
+        if self._switch_cooldown_remaining <= 0:
+            self._switch_cooldown_timer.stop()
+            self._switch_cooldown_remaining = 0
+            self.switch_status.setText("冷却结束，可以再次从号池切号。")
+            self._append_log("切号冷却结束")
+        self._update_switch_pool_btn()
+
+    def _on_switch_from_pool(self) -> None:
+        if self._switch_cooldown_remaining > 0:
+            QMessageBox.information(self, "冷却中", f"切号成功后需等待 {self._switch_cooldown_remaining} 秒才能再次操作，\n用于降低风控触发风险。")
+            return
+        if not self._require_ready() or self._switching:
+            return
+        force_full = self.force_full_cb.isChecked()
+        mode = "完整重启" if force_full else ("无感热替换" if self.switcher.is_injected() else "完整重启")
+        text = (
+            "将按主程序逻辑从号池取号并登录 Cursor。\n"
+            f"当前模式: {mode}\n"
+            "无感模式需 Cursor 在运行且注入生效；若换号后不可用，请勾选「强制完整重启」再试。\n"
+            f"\n成功后将有 {SWITCH_COOLDOWN_SECONDS} 秒冷却时间。\n继续？"
+        )
+        if QMessageBox.question(self, "确认切号", text) != QMessageBox.StandardButton.Yes:
+            return
+        self._switching = True
+        self._switch_from_pool = True
+        self.switch_status.setText("正在从号池获取账号并登录 Cursor…")
+        self._update_switch_pool_btn()
+        self._append_log(f"【切号】开始从号池获取并登录 Cursor（模式: {mode}）…")
+        self._run_bg(lambda: self.worker.do_switch_pool(self.force_new_cb.isChecked(), force_full))
+
+    def _on_switch_local(self, acc: dict) -> None:
+        if not self._require_ready() or self._switching:
+            return
+        email = acc.get("email", "")
+        token = acc.get("token", "")
+        refresh = acc.get("refresh_token", "")
+        if not email or not token:
+            QMessageBox.warning(self, "提示", "本地账号缺少邮箱或 Token")
+            return
+        self._goto_page(2)
+        self._switching = True
+        self._switch_from_pool = False
+        self.switch_status.setText(f"本地账号登录: {email}")
+        self._update_switch_pool_btn()
+        self._append_log(f"【切号】本地账号登录: {email}")
+        self._run_bg(lambda: self.worker.do_switch_local(email, token, refresh))
+
+    @Slot(object)
+    def _on_switch_done(self, outcome: SwitchOutcome) -> None:
+        self._switching = False
+        for step in getattr(outcome, "steps", []) or []:
+            self._append_log(f"【切号】  → {step}")
+        ok = bool(outcome.ok)
+        mode = outcome.mode or "—"
+        self._append_log(f"【切号】{'成功' if ok else '失败'} [{mode}]: {outcome.message}")
+        self.switch_status.setText(f"{'成功' if ok else '失败'}: {outcome.message}" + (f" ({outcome.email})" if outcome.email else ""))
+        self._refresh_inject_status()
+        self._update_switch_pool_btn()
+        if ok:
+            if outcome.email:
+                self._append_log(f"切号完成\n\n账号: {outcome.email}")
+            if self._switch_from_pool:
+                self._start_switch_cooldown(SWITCH_COOLDOWN_SECONDS)
+            QMessageBox.information(self, "切号完成", f"{outcome.message}\n\n账号: {outcome.email or '—'}" + (f"\n\n已启动 {SWITCH_COOLDOWN_SECONDS} 秒冷却，期间无法再次切号。" if self._switch_from_pool else ""))
+        else:
+            QMessageBox.warning(self, "切号失败", outcome.message)
+
+    def _on_export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "导出 CSV", "accounts.csv", "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            export_csv(path)
+            self._append_log(f"已导出: {path}")
+        except Exception as e:
+            QMessageBox.warning(self, "导出失败", str(e))
+
+    def _on_clear_accounts(self) -> None:
+        if QMessageBox.question(self, "确认", "清空本地账号列表？") == QMessageBox.StandardButton.Yes:
+            clear_accounts()
+            self._refresh_table()
+
+    def _on_clear_log(self) -> None:
+        self.log_view.clear()
+        self._append_log("日志已清空")
+
+    def closeEvent(self, event) -> None:
+        self._save_settings()
+        self._poll_timer.stop()
+        self._switch_cooldown_timer.stop()
+        try:
+            from core import seamless_server
+
+            seamless_server.stop_server()
+        except Exception:
+            pass
+        super().closeEvent(event)
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    palette = app.palette()
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#6b7280"))
+    app.setPalette(palette)
+    win = MainWindow()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

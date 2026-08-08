@@ -1,0 +1,371 @@
+"""Modern stylesheet for the pool tester desktop UI."""
+
+APP_STYLESHEET = """
+* {
+    outline: none;
+    font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
+}
+
+QMainWindow, QWidget#AppRoot {
+    background: #eef2f6;
+    color: #172033;
+}
+
+QWidget#ContentArea {
+    background: #eef2f6;
+}
+
+QFrame#Sidebar {
+    background: #101827;
+    border: none;
+    border-right: 1px solid #202a3b;
+}
+
+QLabel#SidebarTitle {
+    color: #f8fafc;
+    font-size: 18px;
+    font-weight: 800;
+}
+
+QLabel#SidebarSub {
+    color: #93a4ba;
+    font-size: 12px;
+}
+
+QListWidget#NavList {
+    background: transparent;
+    border: none;
+    padding: 4px 10px;
+    color: #cbd5e1;
+    font-size: 14px;
+}
+
+QListWidget#NavList::item {
+    min-height: 42px;
+    padding: 0 16px;
+    margin: 3px 0;
+    border-radius: 8px;
+}
+
+QListWidget#NavList::item:hover {
+    background: #1d283a;
+    color: #ffffff;
+}
+
+QListWidget#NavList::item:selected {
+    background: #2563eb;
+    color: #ffffff;
+}
+
+QFrame#SidebarStatus {
+    background: #1a2435;
+    border: 1px solid #25334a;
+    border-radius: 8px;
+}
+
+QLabel#SidebarStatLabel {
+    color: #91a2ba;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QLabel#SidebarStatValue, QLabel#SidebarStatValueLong {
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QLabel#SidebarStatValueLong {
+    font-size: 11px;
+}
+
+QLabel#PageTitle {
+    color: #111827;
+    font-size: 25px;
+    font-weight: 850;
+}
+
+QLabel#PageDesc {
+    color: #667085;
+    font-size: 13px;
+}
+
+QFrame#Panel {
+    background: #ffffff;
+    border: 1px solid #dbe3ee;
+    border-radius: 8px;
+}
+
+QLabel#AuthSectionTitle {
+    color: #111827;
+    font-size: 16px;
+    font-weight: 800;
+}
+
+QLabel#FieldLabel, QLabel#KvKey, QLabel#DetailKey {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 750;
+}
+
+QLabel#KvValue, QLabel#KvValueMono, QLabel#DisplayValue,
+QLabel#DetailValue, QLabel#AuthExpireValue {
+    color: #172033;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+QLabel#KvValueMono, QLabel#DetailValue, QLabel#AuthExpireValue {
+    font-family: Consolas, "Cascadia Mono", monospace;
+}
+
+QFrame#StatusCard {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#StatusBadgeAvailable {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QLabel#StatusBadgeExpired, QLabel#StatusBadgeDefault {
+    background: #f1f5f9;
+    color: #64748b;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+QLabel#QuotaLabel {
+    color: #0f766e;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+QLabel#HintLabel {
+    color: #667085;
+    font-size: 12px;
+}
+
+QLabel#InfoBanner {
+    background: #eff6ff;
+    color: #1e3a8a;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+}
+
+QFrame#AuthDivider {
+    background: #e5e7eb;
+    border: none;
+}
+
+QLineEdit {
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 7px;
+    padding: 0 12px;
+    min-height: 38px;
+    color: #172033;
+    font-size: 13px;
+    selection-background-color: #bfdbfe;
+}
+
+QLineEdit:hover {
+    border-color: #aab7c8;
+}
+
+QLineEdit:focus {
+    border: 1px solid #2563eb;
+    background: #fbfdff;
+}
+
+QPushButton {
+    background: #ffffff;
+    color: #243044;
+    border: 1px solid #cfd8e3;
+    border-radius: 7px;
+    padding: 8px 14px;
+    min-height: 34px;
+    font-size: 13px;
+    font-weight: 750;
+}
+
+QPushButton:hover {
+    background: #f8fafc;
+    border-color: #aab7c8;
+}
+
+QPushButton:pressed {
+    background: #edf2f7;
+}
+
+QPushButton:disabled {
+    color: #94a3b8;
+    background: #f1f5f9;
+    border-color: #dbe3ee;
+}
+
+QPushButton#PrimaryBtn {
+    background: #2563eb;
+    color: #ffffff;
+    border: 1px solid #2563eb;
+}
+
+QPushButton#PrimaryBtn:hover {
+    background: #1d4ed8;
+    border-color: #1d4ed8;
+}
+
+QPushButton#DangerBtn, QPushButton#DangerTableBtn {
+    background: #fff1f2;
+    color: #be123c;
+    border-color: #fecdd3;
+}
+
+QPushButton#DangerBtn:hover, QPushButton#DangerTableBtn:hover {
+    background: #ffe4e6;
+}
+
+QPushButton#TableBtn, QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary, QPushButton#DangerTableBtn {
+    min-height: 26px;
+    padding: 4px 8px;
+    font-size: 12px;
+    border-radius: 6px;
+}
+
+QPushButton#TableBtn {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+}
+
+QPushButton#TableBtnDetail, QPushButton#TableBtnSecondary {
+    background: #f8fafc;
+}
+
+QPushButton#DetailCopyBtn {
+    min-height: 26px;
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+QCheckBox {
+    color: #344054;
+    font-size: 13px;
+    spacing: 8px;
+}
+
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #aab7c8;
+    border-radius: 4px;
+    background: #ffffff;
+}
+
+QCheckBox::indicator:checked {
+    background: #2563eb;
+    border-color: #2563eb;
+}
+
+QSpinBox {
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 7px;
+    padding: 4px 8px;
+    min-height: 30px;
+    min-width: 58px;
+}
+
+QProgressBar {
+    border: 1px solid #dbe3ee;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #475569;
+    text-align: center;
+    min-height: 16px;
+}
+
+QProgressBar::chunk {
+    background: #2563eb;
+    border-radius: 5px;
+}
+
+QTextEdit, QTextEdit#DetailRawView {
+    background: #0f172a;
+    color: #dbeafe;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 10px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 12px;
+}
+
+QTableWidget#AccountTable {
+    background: #ffffff;
+    border: 1px solid #dbe3ee;
+    border-radius: 8px;
+    gridline-color: #edf2f7;
+    color: #172033;
+    font-size: 12px;
+    selection-background-color: #eff6ff;
+}
+
+QTableWidget::item {
+    padding: 8px;
+    border-bottom: 1px solid #edf2f7;
+}
+
+QHeaderView::section {
+    background: #f8fafc;
+    color: #64748b;
+    border: none;
+    border-bottom: 1px solid #dbe3ee;
+    padding: 8px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+
+QScrollBar:vertical {
+    width: 8px;
+    background: transparent;
+}
+
+QScrollBar::handle:vertical {
+    background: #cbd5e1;
+    border-radius: 4px;
+    min-height: 40px;
+}
+
+QDialog#AccountDetailDialog {
+    background: #eef2f6;
+}
+
+QLabel#DetailTitle {
+    color: #111827;
+    font-size: 20px;
+    font-weight: 850;
+}
+
+QFrame#DetailPanel {
+    background: #ffffff;
+    border: 1px solid #dbe3ee;
+    border-radius: 8px;
+}
+"""
