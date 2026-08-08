@@ -70,12 +70,14 @@ from config_bundle import (
 )
 from switch_bridge import SwitchBridge, SwitchOutcome
 from seamless_bootstrap import sync_seamless_config, wire_seamless_server
+from db_backup_bridge import db_path_display, list_backup_rows, run_backup, run_restore
 from ui_styles import APP_STYLESHEET
 from api.client import ApiClient
 
 
 SWITCH_COOLDOWN_SECONDS = 60
-NAV_ITEMS = ["授权登录", "设备克隆", "号池切号", "账号库", "日志"]
+NAV_ITEMS = ["授权登录", "设备克隆", "对话备份", "号池切号", "账号库", "日志"]
+PAGE_POOL = 3
 
 
 def _truncate_text(text: str, max_len: int = 48) -> str:
@@ -187,6 +189,9 @@ class ApiWorker(QObject):
     quota_done = Signal(bool, str, dict)
     fetch_done = Signal(bool, str, dict)
     switch_done = Signal(object)
+    backup_done = Signal(bool, str)
+    restore_done = Signal(bool, str)
+    backup_list_done = Signal(list)
 
     def __init__(self, api: ApiClient, switcher: SwitchBridge):
         super().__init__()
@@ -239,6 +244,27 @@ class ApiWorker(QObject):
             self.switch_done.emit(self.switcher.switch_local_account(email, token, refresh_token))
         except Exception as e:
             self.switch_done.emit(SwitchOutcome(False, str(e), email=email))
+
+    def do_backup(self) -> None:
+        try:
+            ok, msg = run_backup()
+            self.backup_done.emit(ok, msg)
+        except Exception as e:
+            self.backup_done.emit(False, str(e))
+
+    def do_restore(self, filename: str) -> None:
+        try:
+            ok, msg = run_restore(filename or None)
+            self.restore_done.emit(ok, msg)
+        except Exception as e:
+            self.restore_done.emit(False, str(e))
+
+    def do_list_backups(self) -> None:
+        try:
+            self.backup_list_done.emit(list_backup_rows())
+        except Exception as e:
+            self.backup_list_done.emit([])
+            self.log.emit(f"加载备份列表失败: {e}")
 
 
 class MainWindow(QMainWindow):
@@ -328,6 +354,7 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_page_auth())
         self.stack.addWidget(self._build_page_device())
+        self.stack.addWidget(self._build_page_backup())
         self.stack.addWidget(self._build_page_pool())
         self.stack.addWidget(self._build_page_accounts())
         self.stack.addWidget(self._build_page_logs())
@@ -393,6 +420,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(max(0, index))
         if self.nav_list.currentRow() != index:
             self.nav_list.setCurrentRow(index)
+        if index == NAV_ITEMS.index("对话备份"):
+            self._refresh_backup_list()
 
     def _page_header(self, title: str, desc: str) -> QWidget:
         head = QWidget()
@@ -604,6 +633,64 @@ class MainWindow(QMainWindow):
         root.addStretch(1)
         return page
 
+    def _build_page_backup(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
+        root.addWidget(self._page_header(
+            "对话备份",
+            "备份或恢复 Cursor 的 state.vscdb，保留全部 Agent / Chat 对话历史（仅本机）。",
+        ))
+
+        panel = self._panel()
+        p = panel.layout()
+
+        self.backup_db_path_label = QLabel("—")
+        self.backup_db_path_label.setObjectName("KvValueMono")
+        self.backup_db_path_label.setWordWrap(True)
+        path_row = QHBoxLayout()
+        path_row.addWidget(QLabel("数据库路径"))
+        path_row.addWidget(self.backup_db_path_label, 1)
+        p.addLayout(path_row)
+
+        btns = QHBoxLayout()
+        self.backup_btn = QPushButton("备份全部对话")
+        self.backup_btn.setObjectName("PrimaryBtn")
+        self.backup_btn.clicked.connect(self._on_backup_conversations)
+        self.restore_btn = QPushButton("恢复选中备份")
+        self.restore_btn.clicked.connect(self._on_restore_conversation)
+        refresh_btn = QPushButton("刷新列表")
+        refresh_btn.clicked.connect(self._refresh_backup_list)
+        for btn in (self.backup_btn, self.restore_btn, refresh_btn):
+            btns.addWidget(btn)
+        btns.addStretch(1)
+        p.addLayout(btns)
+
+        self.backup_status = QLabel(
+            "备份可在 Cursor 运行时尝试；恢复前请完全退出 Cursor。"
+        )
+        self.backup_status.setObjectName("InfoBanner")
+        p.addWidget(self.backup_status)
+
+        self.backup_table = QTableWidget(0, 4)
+        self.backup_table.setObjectName("AccountTable")
+        self.backup_table.setHorizontalHeaderLabels(["时间", "大小", "Cursor 版本", "文件名"])
+        self.backup_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.backup_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.backup_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.backup_table.verticalHeader().setVisible(False)
+        bh = self.backup_table.horizontalHeader()
+        bh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        bh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        bh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        bh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        p.addWidget(self.backup_table, 1)
+
+        root.addWidget(panel, 1)
+        self.backup_db_path_label.setText(db_path_display())
+        return page
+
     def _build_page_pool(self) -> QWidget:
         page = QWidget()
         root = QVBoxLayout(page)
@@ -760,6 +847,9 @@ class MainWindow(QMainWindow):
         self.worker.quota_done.connect(self._on_quota_done)
         self.worker.fetch_done.connect(self._on_fetch_done)
         self.worker.switch_done.connect(self._on_switch_done)
+        self.worker.backup_done.connect(self._on_backup_done)
+        self.worker.restore_done.connect(self._on_restore_done)
+        self.worker.backup_list_done.connect(self._on_backup_list_done)
 
     def _run_bg(self, fn) -> None:
         threading.Thread(target=fn, daemon=True).start()
@@ -850,6 +940,83 @@ class MainWindow(QMainWindow):
         self._update_auth_ui()
         self._append_log(f"已重置 device_code\n  旧: {old or '(无)'}\n  新: {new}")
         QMessageBox.information(self, "已重置", f"新 device_code:\n{new}\n\n请重新登录并激活授权码（若需测试新设备风控）。")
+
+    def _refresh_backup_list(self) -> None:
+        self._run_bg(self.worker.do_list_backups)
+
+    @Slot(list)
+    def _on_backup_list_done(self, rows: list) -> None:
+        self.backup_table.setRowCount(0)
+        for row_data in rows:
+            row = self.backup_table.rowCount()
+            self.backup_table.insertRow(row)
+            created = str(row_data.get("created_at") or "").replace("T", " ")[:19]
+            for col, key in enumerate(("created_at", "size_human", "cursor_version", "filename")):
+                val = created if key == "created_at" else str(row_data.get(key) or "—")
+                item = QTableWidgetItem(val)
+                if key == "filename":
+                    item.setData(Qt.ItemDataRole.UserRole, row_data.get("filename", ""))
+                self.backup_table.setItem(row, col, item)
+        if not rows:
+            self.backup_status.setText("暂无备份。点击「备份全部对话」创建第一份备份。")
+        else:
+            self.backup_status.setText(f"共 {len(rows)} 份备份。恢复前请完全退出 Cursor。")
+
+    def _on_backup_conversations(self) -> None:
+        self.backup_btn.setEnabled(False)
+        self.restore_btn.setEnabled(False)
+        self.backup_status.setText("正在备份 Cursor 对话数据库…")
+        self._append_log("开始备份 Cursor state.vscdb …")
+        self._run_bg(self.worker.do_backup)
+
+    @Slot(bool, str)
+    def _on_backup_done(self, ok: bool, msg: str) -> None:
+        self.backup_btn.setEnabled(True)
+        self.restore_btn.setEnabled(True)
+        self._append_log(f"对话备份 {'成功' if ok else '失败'}: {msg}")
+        if ok:
+            self.backup_status.setText(msg)
+            QMessageBox.information(self, "备份成功", msg)
+            self._refresh_backup_list()
+        else:
+            self.backup_status.setText(msg)
+            QMessageBox.warning(self, "备份失败", msg)
+
+    def _on_restore_conversation(self) -> None:
+        row = self.backup_table.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "提示", "请先在列表中选择要恢复的备份。")
+            return
+        filename_item = self.backup_table.item(row, 3)
+        filename = filename_item.data(Qt.ItemDataRole.UserRole) if filename_item else ""
+        if not filename:
+            QMessageBox.warning(self, "提示", "无法读取备份文件名。")
+            return
+        reply = QMessageBox.warning(
+            self,
+            "确认恢复",
+            f"将把备份「{filename}」覆盖回 Cursor 数据库。\n\n"
+            "恢复前请完全退出 Cursor，当前数据库会自动备份保护。\n\n继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self.backup_btn.setEnabled(False)
+        self.restore_btn.setEnabled(False)
+        self.backup_status.setText(f"正在恢复: {filename} …")
+        self._append_log(f"开始恢复对话备份: {filename}")
+        self._run_bg(lambda: self.worker.do_restore(filename))
+
+    @Slot(bool, str)
+    def _on_restore_done(self, ok: bool, msg: str) -> None:
+        self.backup_btn.setEnabled(True)
+        self.restore_btn.setEnabled(True)
+        self._append_log(f"对话恢复 {'成功' if ok else '失败'}: {msg}")
+        self.backup_status.setText(msg)
+        if ok:
+            QMessageBox.information(self, "恢复成功", f"{msg}\n\n请重新打开 Cursor 查看对话历史。")
+        else:
+            QMessageBox.warning(self, "恢复失败", msg)
 
     def _bootstrap_session(self) -> None:
         if self.api.is_logged_in:
@@ -1234,7 +1401,7 @@ class MainWindow(QMainWindow):
         if not email or not token:
             QMessageBox.warning(self, "提示", "本地账号缺少邮箱或 Token")
             return
-        self._goto_page(2)
+        self._goto_page(PAGE_POOL)
         self._switching = True
         self._switch_from_pool = False
         self.switch_status.setText(f"本地账号登录: {email}")

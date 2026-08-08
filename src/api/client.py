@@ -3,14 +3,13 @@
 # Bytecode version: 3.11a7e (3495)
 # Source timestamp: 1970-01-01 00:00:00 UTC (0)
 
-"""AI助手 API 客户端\n\n后端响应格式: {\"success\": true/false, \"message\": \"...\", \"data\": ...}\n兼容 macOS (Intel / Apple Silicon) 和 Windows。\n"""
+"""API 客户端 — pool_tester 使用的核心接口（设备、拉号、换号、登录）。"""
 from __future__ import annotations
 import uuid
 import os
 import json
 import logging
 import platform
-import sys
 import hashlib
 import base64
 import requests
@@ -65,7 +64,6 @@ def _config_dir() -> str:
 CONFIG_DIR = _config_dir()
 CONFIG_FILE = os.path.join(CONFIG_DIR, 'device.json')
 USER_FILE = os.path.join(CONFIG_DIR, 'user.json')
-MENU_CACHE_FILE = os.path.join(CONFIG_DIR, 'menu_cache.json')
 _LEGACY_DIR = os.path.join(os.path.expanduser('~'), '.wuxian-assistant')
 _LEGACY_FILE = os.path.join(_LEGACY_DIR, 'device.json')
 class DeviceInfo:
@@ -148,34 +146,6 @@ class ApiClient:
             url = self._base_urls.pop(index)
             self._base_urls.insert(0, url)
             log.info('[net] 切换 API 地址至 %s', url)
-    @staticmethod
-    def load_menu_cache() -> dict:
-        # irreducible cflow, using cdg fallback
-        """Load cached menu config from disk. Returns dict with keys:\n        menu_config, menu_order, show_renew, show_tutorial, env_config.\n        Returns empty dict if no cache exists."""
-        # ***<module>.ApiClient.load_menu_cache: Failure: Compilation Error
-        if not os.path.exists(MENU_CACHE_FILE):
-            return {}
-        try:
-            with open(MENU_CACHE_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    @staticmethod
-    def save_menu_cache(menu_config: dict, menu_order: list, show_renew: bool, show_tutorial: bool, env_config: dict, platform_guides: dict | None=None, bottom_notice: str | None=None):
-        # irreducible cflow, using cdg fallback
-        """Persist menu config to disk for fast startup."""
-        # ***<module>.ApiClient.save_menu_cache: Failure: Compilation Error
-        try:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            payload = {'menu_config': menu_config, 'menu_order': menu_order, 'show_renew': show_renew, 'show_tutorial': show_tutorial, 'env_config': env_config}
-            if platform_guides is not None:
-                payload['platform_guides'] = platform_guides
-            if bottom_notice is not None:
-                payload['bottom_notice'] = bottom_notice
-            with open(MENU_CACHE_FILE, 'w', encoding='utf-8') as f:
-                json.dump(payload, f, ensure_ascii=False)
-        except Exception:
-            return None
     def _load_user_session(self):
         # irreducible cflow, using cdg fallback
         # ***<module>.ApiClient._load_user_session: Failure: Compilation Error
@@ -196,16 +166,6 @@ class ApiClient:
             os.makedirs(CONFIG_DIR, exist_ok=True)
             with open(USER_FILE, 'w', encoding='utf-8') as f:
                 json.dump({'token': token, 'user': user}, f, indent=2)
-        except OSError:
-            return None
-    def clear_user_session(self):
-        # irreducible cflow, using cdg fallback
-        # ***<module>.ApiClient.clear_user_session: Failure: Compilation Error
-        self._user_token = ''
-        self._user_info = {}
-        try:
-            if os.path.exists(USER_FILE):
-                os.remove(USER_FILE)
         except OSError:
             return None
     @property
@@ -281,8 +241,6 @@ class ApiClient:
         return self._request('GET', path, params=params, timeout=timeout)
     def _post(self, path: str, data: dict=None, timeout: float | None=None) -> dict:
         return self._request('POST', path, json=data, timeout=timeout)
-    def _put(self, path: str, data: dict=None) -> dict:
-        return self._request('PUT', path, json=data)
     _SHARED_SECRET = 'WuxianAssistant@2026#Sec'
     _AES_KEY = hashlib.sha256(_SHARED_SECRET.encode()).digest()[:16]
     @classmethod
@@ -320,92 +278,6 @@ class ApiClient:
                     return resp
         except Exception as e:
             return {'success': False, 'message': f'数据通信异常: {e}', 'data': None}
-    def get_kiro_credentials(self) -> dict:
-        try:
-            encrypted_req = self._encrypt(json.dumps({'device_code': self.device.code}))
-            resp = self._post('/api/v2/kiro/credentials', {'data': encrypted_req})
-            if not resp.get('success'):
-                return resp
-            else:
-                encrypted_data = resp.get('data')
-                if not encrypted_data or not isinstance(encrypted_data, str):
-                    return resp
-                else:
-                    decrypted = self._decrypt(encrypted_data)
-                    resp['data'] = json.loads(decrypted)
-                    return resp
-        except Exception as e:
-            return {'success': False, 'message': f'数据通信异常: {e}', 'data': None}
-    def reuse_kiro_history_account(self, email: str) -> dict:
-        try:
-            encrypted_req = self._encrypt(json.dumps({'device_code': self.device.code, 'email': email}))
-            resp = self._post('/api/v2/kiro/reuse', {'data': encrypted_req})
-            if not resp.get('success'):
-                return resp
-            else:
-                encrypted_data = resp.get('data')
-                if not encrypted_data or not isinstance(encrypted_data, str):
-                    return resp
-                else:
-                    decrypted = self._decrypt(encrypted_data)
-                    resp['data'] = json.loads(decrypted)
-                    return resp
-        except Exception as e:
-            return {'success': False, 'message': f'数据通信异常: {e}', 'data': None}
-    def get_kiro_history(self) -> dict:
-        return self._get('/api/v2/kiro/history')
-    def refresh_kiro_count(self) -> dict:
-        return self._get('/api/v2/kiro/count')
-    def fetch_kiro_register_email(self) -> dict:
-        try:
-            encrypted_req = self._encrypt(json.dumps({'device_code': self.device.code}))
-            resp = self._post('/api/v2/kiro/register-fetch', {'data': encrypted_req})
-            if not resp.get('success'):
-                return resp
-            else:
-                encrypted_data = resp.get('data')
-                if not encrypted_data or not isinstance(encrypted_data, str):
-                    return resp
-                else:
-                    decrypted = self._decrypt(encrypted_data)
-                    resp['data'] = json.loads(decrypted)
-                    return resp
-        except Exception as e:
-            return {'success': False, 'message': f'数据通信异常: {e}', 'data': None}
-    def push_kiro_register_result(self, result_data: dict) -> dict:
-        try:
-            result_data['device_code'] = self.device.code
-            encrypted_req = self._encrypt(json.dumps(result_data))
-            resp = self._post('/api/v2/kiro/register-complete', {'data': encrypted_req})
-            if not resp.get('success'):
-                return resp
-            else:
-                encrypted_data = resp.get('data')
-                if not encrypted_data or not isinstance(encrypted_data, str):
-                    return resp
-                else:
-                    decrypted = self._decrypt(encrypted_data)
-                    resp['data'] = json.loads(decrypted)
-                    return resp
-        except Exception as e:
-            return {'success': False, 'message': f'数据通信异常: {e}', 'data': None}
-    def get_windsurf_account(self) -> dict:
-        """从后端拿到当前用户绑定的 Windsurf 账号 (email/password). 会扣 1 次额度."""
-        return self._get('/api/v2/windsurf/account')
-    def refresh_windsurf_count(self) -> dict:
-        return self._get('/api/v2/windsurf/count')
-    def get_windsurf_history(self) -> dict:
-        """该用户绑定过的所有 Windsurf 账号 (email/password/lastUsedTime)."""
-        return self._get('/api/v2/windsurf/history')
-    def reuse_windsurf_account(self, email: str) -> dict:
-        """复用历史账号 (email 必须在用户绑定历史里), 不扣额度."""
-        return self._post('/api/v2/windsurf/reuse', {'email': email})
-    def cursor_heartbeat(self) -> dict:
-        try:
-            encrypted_req = self._encrypt(json.dumps({'device_code': self.device.code}))
-            return self._post('/api/v2/cursor/heartbeat', {'data': encrypted_req})
-        except Exception:
-            return {'success': False}
     def reuse_history_account(self, email: str) -> dict:
         try:
             encrypted_req = self._encrypt(json.dumps({'device_code': self.device.code, 'email': email}))
@@ -424,12 +296,6 @@ class ApiClient:
             return {'success': False, 'message': f'数据通信异常: {e}', 'data': None}
     def refresh_count(self, timeout: float | None=None) -> dict:
         return self._get('/api/v2/cursor/count', timeout=timeout)
-    def get_history_account(self) -> dict:
-        return self._get('/api/v2/cursor/history')
-    def get_type_msg(self) -> dict:
-        return self._get('/api/v2/notice/list')
-    def check_update(self, app_version: str='2.3.0') -> dict:
-        return self._get('/api/v2/app/check-update', {'version': app_version, 'platform': platform.system(), 'arch': platform.machine()})
     def _get_config_value(self, path: str, timeout: float | None=None):
         """Fetch a config value from backend using authenticated _get()."""
         r = self._get(path, timeout=timeout)
@@ -470,20 +336,6 @@ class ApiClient:
                 return None
             else:
                 return val
-    def get_error_faq(self, timeout: float | None=None) -> list:
-        """返回 [{q, a}, ...]。异常 / 无配置返回空列表。"""
-        raw = self._get_config_value('/api/v2/config/error-faq', timeout=timeout)
-        if raw is None:
-            return []
-        else:
-            if isinstance(raw, str):
-                try:
-                    parsed = json.loads(raw)
-                except (json.JSONDecodeError, ValueError):
-                    return []
-            else:
-                parsed = raw
-            return parsed if isinstance(parsed, list) else []
     def get_switch_gate(self, timeout: float | None=None) -> dict:
         """换号前查询当前账号用量门槛。返回 {enabled, allow, percent, threshold, status, reason}。\n\n        网络/服务异常一律返回 allow=True（fail-open），不阻塞换号。\n        """
         r = self._get('/api/v2/cursor/switch-gate', timeout=timeout)
@@ -491,157 +343,13 @@ class ApiClient:
             return r['data']
         else:
             return {'enabled': False, 'allow': True, 'reason': 'request_failed'}
-    def get_all_config(self, timeout: float | None=None) -> dict:
-        """Single request to fetch all client config. Returns parsed dict with keys:\n        menu_config, menu_order, show_renew, show_tutorial, env_config, redeem_placeholder, seamless_switch_config."""
-        r = self._get('/api/v2/config/all', timeout=timeout)
-        if not r.get('success') or not r.get('data'):
-            return {}
-        else:
-            d = r['data']
-            result = {}
-            mc = d.get('client_menus', '{}')
-            if isinstance(mc, str):
-                try:
-                    result['menu_config'] = json.loads(mc)
-                except (json.JSONDecodeError, ValueError):
-                    result['menu_config'] = {}
-            else:
-                if isinstance(mc, dict):
-                    result['menu_config'] = mc
-                else:
-                    result['menu_config'] = {}
-            mo = d.get('client_menu_order', '[]')
-            if isinstance(mo, str):
-                try:
-                    parsed = json.loads(mo)
-                    result['menu_order'] = parsed if isinstance(parsed, list) else []
-                except (json.JSONDecodeError, ValueError):
-                    result['menu_order'] = []
-            else:
-                if isinstance(mo, list):
-                    result['menu_order'] = mo
-                else:
-                    result['menu_order'] = []
-            result['show_renew'] = str(d.get('show_renew', 'true')).lower()!= 'false'
-            result['show_tutorial'] = str(d.get('show_tutorial', 'true')).lower()!= 'false'
-            ec = d.get('env_config', '{}')
-            if isinstance(ec, str):
-                try:
-                    result['env_config'] = json.loads(ec)
-                except (json.JSONDecodeError, ValueError):
-                    result['env_config'] = {}
-            else:
-                if isinstance(ec, dict):
-                    result['env_config'] = ec
-                else:
-                    result['env_config'] = {}
-            result['redeem_placeholder'] = str(d.get('redeem_placeholder', '输入兑换码'))
-            sc = d.get('seamless_switch_config', '{}')
-            if isinstance(sc, str):
-                try:
-                    result['seamless_switch_config'] = json.loads(sc)
-                except (json.JSONDecodeError, ValueError):
-                    result['seamless_switch_config'] = {}
-            else:
-                if isinstance(sc, dict):
-                    result['seamless_switch_config'] = sc
-                else:
-                    result['seamless_switch_config'] = {}
-            pg = d.get('platform_guides', '{}')
-            if isinstance(pg, str):
-                try:
-                    result['platform_guides'] = json.loads(pg)
-                except (json.JSONDecodeError, ValueError):
-                    result['platform_guides'] = {}
-            else:
-                if isinstance(pg, dict):
-                    result['platform_guides'] = pg
-                else:
-                    result['platform_guides'] = {}
-            result['bottom_notice'] = str(d.get('bottom_notice', ''))
-            result['cursor_too_many_hint'] = str(d.get('cursor_too_many_hint', '') or '')
-            result['after_sales_enabled'] = str(d.get('after_sales_enabled', 'false')).lower() == 'true'
-            result['after_sales_qr_url'] = str(d.get('after_sales_qr_url', ''))
-            result['after_sales_title'] = str(d.get('after_sales_title', '加入售后群') or '加入售后群')
-            result['after_sales_tip'] = str(d.get('after_sales_tip', '') or '')
-            return result
-    def get_client_menus(self, timeout: float | None=None) -> dict:
-        return self._get_config_dict('/api/v2/config/client-menus', timeout=timeout)
-    def get_client_menu_order(self, timeout: float | None=None) -> list:
-        raw = self._get_config_value('/api/v2/config/client-menu-order', timeout=timeout)
-        if raw is None:
-            return []
-        else:
-            if isinstance(raw, str):
-                try:
-                    parsed = json.loads(raw)
-                    return parsed if isinstance(parsed, list) else []
-                except (json.JSONDecodeError, ValueError):
-                    return []
-            else:
-                if isinstance(raw, list):
-                    return raw
-                else:
-                    return []
-    def get_tutorial_url(self) -> str:
-        val = self._get_config_value('/api/v2/config/tutorial-url')
-        return str(val) if val else ''
-    def get_renew_url(self) -> str:
-        val = self._get_config_value('/api/v2/config/renew-url')
-        return str(val) if val else ''
-    def get_show_renew(self, timeout: float | None=None) -> bool:
-        val = self._get_config_value('/api/v2/config/show-renew', timeout=timeout)
-        if val is None:
-            return True
-        else:
-            return str(val).lower()!= 'false'
-    def get_show_tutorial(self, timeout: float | None=None) -> bool:
-        val = self._get_config_value('/api/v2/config/show-tutorial', timeout=timeout)
-        if val is None:
-            return True
-        else:
-            return str(val).lower()!= 'false'
     def unified_redeem(self, code: str) -> dict:
         return self._post('/api/v2/device/unified-redeem', {'code': code})
-    def get_redeem_placeholder(self) -> str:
-        val = self._get_config_value('/api/v2/config/redeem-placeholder')
-        return str(val) if val else '输入兑换码'
-    def get_cursor_too_many_hint(self, timeout: float | None=None) -> str:
-        """Cursor「Too many / 受限」引导提示文案（完全由后台配置，未配置返回空字符串）。"""
-        val = self._get_config_value('/api/v2/config/cursor-too-many-hint', timeout=timeout)
-        return str(val) if val else ''
-    def get_env_config(self, timeout: float | None=None) -> dict:
-        return self._get_config_dict('/api/v2/config/env-config', timeout=timeout)
-    def get_cursor_download_urls(self) -> dict:
-        """Returns dict like {win32_x64: url, darwin_arm64: url, ...}"""
-        r = self._get('/api/v2/config/cursor-download-urls')
-        if r.get('success') and isinstance(r.get('data'), dict):
-            return {k: v for k, v in r['data'].items() if v}
-        else:
-            return {}
-    def register(self, email: str, password: str, nickname: str='') -> dict:
-        resp = self._post('/api/v2/user/register', {'email': email, 'password': password, 'nickname': nickname})
-        if resp.get('success') and resp.get('data'):
-                d = resp['data']
-                self._save_user_session(d.get('token', ''), {'user_id': d.get('user_id'), 'email': d.get('email'), 'nickname': d.get('nickname')})
-        return resp
     def login(self, email: str, password: str) -> dict:
         resp = self._post('/api/v2/user/login', {'email': email, 'password': password})
         if resp.get('success') and resp.get('data'):
                 d = resp['data']
                 self._save_user_session(d.get('token', ''), {'user_id': d.get('user_id'), 'email': d.get('email'), 'nickname': d.get('nickname')})
         return resp
-    def logout(self):
-        self.clear_user_session()
-    def get_user_activations(self) -> dict:
-        return self._get('/api/v2/user/activations')
-    def update_nickname(self, nickname: str) -> dict:
-        resp = self._put('/api/v2/user/nickname', {'nickname': nickname})
-        if resp.get('success') and resp.get('data'):
-                self._user_info['nickname'] = resp['data'].get('nickname', nickname)
-                self._save_user_session(self._user_token, self._user_info)
-        return resp
-    def update_password(self, old_password: str, new_password: str) -> dict:
-        return self._put('/api/v2/user/password', {'oldPassword': old_password, 'newPassword': new_password})
     def get_device_code(self) -> str:
         return self.device.code
