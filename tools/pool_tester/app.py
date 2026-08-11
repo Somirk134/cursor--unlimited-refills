@@ -3226,7 +3226,8 @@ class MainWindow(QMainWindow):
         self._run_bg(lambda: self.worker.do_switch_pool(self.force_new_cb.isChecked(), force_full))
 
     def _on_switch_local(self, acc: dict) -> None:
-        if not self._require_ready() or self._switching:
+        # 账号库切号仅依赖本地凭证，与登录/激活状态无关
+        if self._switching:
             return
         email = acc.get("email", "")
         token = acc.get("token", "")

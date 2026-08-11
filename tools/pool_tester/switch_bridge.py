@@ -112,7 +112,13 @@ class SwitchBridge:
         return 'seamless' if injected else 'full'
 
     def _refresh_token_from_server(self, email: str, token: str, refresh_token: str) -> tuple[str, str]:
-        """本地库 token 可能过期，尝试从服务端 reuse 接口刷新。"""
+        """本地库 token 可能过期，尝试从服务端 reuse 接口刷新。
+
+        未登录或请求失败时回退本地 token，保证账号库切号不依赖激活状态。
+        """
+        if not getattr(self.api, 'is_logged_in', False):
+            self._step('未登录，跳过服务端刷新，使用本地 token')
+            return token, refresh_token or token
         try:
             rr = self.api.reuse_history_account(email)
             if rr.get('success'):
@@ -121,6 +127,8 @@ class SwitchBridge:
                 if new_token:
                     self._step(f'已从服务端刷新凭证: {email}')
                     return new_token, data.get('refresh_token') or new_token
+            else:
+                self._step(f'服务端刷新不可用（使用本地 token）: {rr.get("message") or "未成功"}')
         except Exception as e:
             self._step(f'服务端刷新凭证失败（使用本地 token）: {e}')
         return token, refresh_token or token
